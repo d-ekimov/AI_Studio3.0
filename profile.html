@@ -2549,15 +2549,16 @@ $("#removeAvatar").addEventListener("click", async () => {
 
 
 
-    // Демо-пополнение генераций
-    $$("[data-add-generation]").forEach((button) => {
-      button.addEventListener("click", () => {
-        addGeneration(
-          button.dataset.addGeneration,
-          Number(button.dataset.amount)
-        );
-      });
-    });
+    
+// Пополнение отключено до запуска RAVDIC Wallet
+$$("[data-add-generation]").forEach((button) => {
+  button.disabled = true;
+  button.textContent = "Скоро будет доступно";
+  button.title = "Ожидается подключение RAVDIC Wallet";
+  button.style.opacity = "0.5";
+  button.style.cursor = "not-allowed";
+});
+
 
     // Тарифы пока демонстрационные
     $$("[data-plan]").forEach((button) => {
