@@ -2062,6 +2062,14 @@ function renderHistory() {
 }
 
 async function addGeneration(type, amount) {
+  
+  showMessage(
+    $("#balanceMessage"),
+    "Пополнение временно недоступно. Ожидается запуск RAVDIC Wallet.",
+    true
+  );
+  return;
+  
   if (
     !["text", "media"].includes(type) ||
     !Number.isSafeInteger(amount) ||
