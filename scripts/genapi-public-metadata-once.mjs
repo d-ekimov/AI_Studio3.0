@@ -39,13 +39,13 @@ async function rpc(method,params,notify=false) {
  return result.result;
 }
 const wanted=new Set(["voice","resolution","duration","aspect_ratio","model","width","height","image_urls","end_image_url","reference_video_urls","video_url","output_format","language_code","turbo","stability","similarity_boost","colors","background_color","enable_safey_checker"]);
-const metadataKeys=new Set(["name","key","parameter","field","api_name","slug","id","type","required","default","default_value","description","title","label","value","enum","options","choices","values","allowed_values","allowedValues","possible_values","minimum","maximum","min","max","min_value","max_value","max_size","max_items","min_items","minLength","maxLength","minItems","maxItems","multipleOf","format","schema","constraints","items","extensions","variants","format_extensions","supported_formats"]);
+const metadataKeys=new Set(["name","key","parameter","field","api_name","apiName","parameter_name","parameterName","field_name","fieldName","code","slug","id","type","required","default","default_value","description","title","label","value","enum","options","choices","values","allowed_values","allowedValues","possible_values","possibleValues","variants","available_values","availableValues","valid_values","validValues","enumValues","enum_values","data","list","select","items","minimum","maximum","min","max","min_value","max_value","max_size","max_items","min_items","minLength","maxLength","minItems","maxItems","multipleOf","format","schema","constraints","items","extensions","variants","format_extensions","supported_formats"]);
 function clean(value,depth=0){
  if(depth>4)return null;
  if(typeof value==="string")return value.replace(/https?:\/\/[^\s]+/g,"[url]").slice(0,600);
  if(typeof value==="number"||typeof value==="boolean"||value===null)return value;
  if(Array.isArray(value))return value.slice(0,200).map(x=>clean(x,depth+1));
- if(value&&typeof value==="object")return Object.fromEntries(Object.entries(value).filter(([k])=>metadataKeys.has(k)).map(([k,v])=>[k,clean(v,depth+1)]));
+ if(value&&typeof value==="object")return Object.fromEntries(Object.entries(value).filter(([k])=>metadataKeys.has(k)).map(([k,v])=>[k,["enum","options","choices","values","allowed_values","allowedValues","possible_values","possibleValues","available_values","availableValues","valid_values","validValues","enumValues","enum_values"].includes(k)&&v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).slice(0,200).map(([a,b])=>[a.slice(0,160),clean(b,depth+1)])):clean(v,depth+1)]));
  return null;
 }
 function collect(root){
@@ -53,8 +53,8 @@ function collect(root){
  function visit(value,depth){
   if(depth>10||++nodes>30000||value===null||typeof value!=="object")return;
   if(Array.isArray(value)){for(const child of value)visit(child,depth+1);return;}
-  for(const name of ["name","key","parameter","field","api_name","slug","id"]){
-   if(wanted.has(value[name])){out.push({field:value[name],metadata:clean(value)});break;}
+  for(const [name,field] of Object.entries(value)){
+   if(typeof field==="string"&&wanted.has(field)){out.push({field,metadata:clean(value)});break;}
   }
   for(const [key,child] of Object.entries(value)){
    if(wanted.has(key))out.push({field:key,metadata:clean(child)});
@@ -72,6 +72,12 @@ function payloads(result) {
   try{out.push(JSON.parse(item.text));}catch{
    const match=item.text.match(/^\s*```(?:json)?\s*([\s\S]+?)\s*```\s*$/);
    if(match)try{out.push(JSON.parse(match[1]));}catch{}
+   const first=item.text.indexOf("{"),last=item.text.lastIndexOf("}");if(first>=0&&last>first)try{out.push(JSON.parse(item.text.slice(first,last+1)));}catch{}
+   if(!out.length){
+    const lines=item.text.split(/\r?\n/);const selected=[];
+    for(let i=0;i<lines.length;i++) if([...wanted].some(field=>new RegExp("(^|[^a-zA-Z0-9_])"+field+"([^a-zA-Z0-9_]|$)","i").test(lines[i])))selected.push(...lines.slice(i,i+5));
+    if(selected.length)console.log("PUBLIC_TEXT_PARAMETERS",JSON.stringify([...new Set(selected)].slice(0,120).map(line=>line.replace(/https?:\/\/[^\s]+/g,"[url]").slice(0,1000))));
+   }
   }
  }
  if(!out.length&&result&&typeof result==="object")out.push(result);
@@ -92,6 +98,8 @@ try{
    const result=await rpc("tools/call",{name,arguments:{[slugKey]:slug}});
    if(result?.isError){console.log("PUBLIC_METADATA_UNAVAILABLE",name,slug);continue;}
    const selected=payloads(result).flatMap(collect);
+   const shape=(v,depth=0)=>depth>4?typeof v:Array.isArray(v)?{array:v.length,first:shape(v[0],depth+1)}:v&&typeof v==="object"?Object.fromEntries(Object.entries(v).slice(0,35).map(([k,x])=>[k,shape(x,depth+1)])):typeof v;
+   if(!selected.length)console.log("PUBLIC_METADATA_SHAPE",name,slug,JSON.stringify(payloads(result).map(x=>shape(x))).slice(0,12000));
    console.log("PUBLIC_METADATA",name,slug,JSON.stringify(selected).slice(0,45000));
   }
  }
