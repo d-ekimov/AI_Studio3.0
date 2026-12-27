@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {advanceRound041,classifyReply,callMultiProvider,createOwnerRuntime041} from "../supabase/functions/genapi/multi-041.mjs";
+import {advanceRound041,classifyReply,callMultiProvider,chatCompletionLimit,createOwnerRuntime041} from "../supabase/functions/genapi/multi-041.mjs";
 import {participantMessages} from "../supabase/functions/genapi/multi-plan.mjs";
 const scopes={modelId:"gpt-5-6-terra",slug:"gpt-5.6-terra",family:"openai"};
 test("Terra accepts exact id or exact OpenAI prefix, rejects other variants",()=>{
@@ -113,6 +113,8 @@ test("real gateway action contract: owner gate, Terra sequence, stale advance, c
  let first=await request({action:"multi-advance",roundId:r,expectedIndex:0});assert.equal(first.status,200);assert.equal(first.data.currentIndex,1);assert.equal(calls.length,1);
  await request({action:"multi-advance",roundId:r,expectedIndex:0});assert.equal(calls.length,1);
  let last=await request({action:"multi-advance",roundId:r,expectedIndex:1});assert.equal(last.status,200);assert.equal(last.data.status,"completed");assert.deepEqual(last.data.replies.map(r=>r.modelId),ids);assert.equal(calls.length,2);
+ assert.equal(calls[0].max_tokens,512);assert.equal(calls[0].max_completion_tokens,undefined);
+ assert.equal(calls[1].max_completion_tokens,512);assert.equal(calls[1].max_tokens,undefined);
  assert.ok(calls[1].messages.map(m=>m.content).join("").includes("first genuine answer"));
  assert.equal((await request({action:"multi-status",roundId:r})).data.status,"completed");assert.equal(calls.length,2);
  assert.equal((await request({action:"multi-reconcile",roundId:r,decision:"skip_unknown"})).status,400);
@@ -120,3 +122,15 @@ test("real gateway action contract: owner gate, Terra sequence, stale advance, c
  assert.deepEqual((await request({action:"multi-delete",allHistory:true,confirmed:true})).data,{ok:true,deleted:0});
  assert.equal(calls.length,2);
 });
+
+ test("Terra uses a bounded completion-token limit, without fallback or model substitution",async()=>{
+ const messages=[{role:"user",content:"synthetic"}];let calls=[];
+ const reply=await callMultiProvider({...scopes,messages,length:"short",transport:async(_key,payload)=>{calls.push(payload);return new Response(JSON.stringify({error:{code:"unsupported_parameter",param:"max_completion_tokens",message:"private sentinel"}}),{status:400});}});
+ assert.equal(calls.length,1);assert.deepEqual(calls[0],{model:scopes.slug,messages,max_completion_tokens:512,stream:false});
+ assert.equal(reply.reason,"provider_completion_limit_rejected");assert.equal(reply.unknown,false);assert.ok(!JSON.stringify(reply).includes("private sentinel"));
+ assert.deepEqual(chatCompletionLimit("gpt-4-1-mini",512),{max_tokens:512});
+ assert.throws(()=>chatCompletionLimit(scopes.modelId,0),/invalid_completion_limit/);
+ assert.equal(classifyReply(new Response("{}",{status:400}),{error:{param:"max_tokens",message:"private text"}},scopes).reason,"provider_unsupported_max_tokens");
+ assert.equal(classifyReply(new Response("{}",{status:400}),{error:{param:"model"},request_id:77},scopes).unknown,true);
+ assert.equal(classifyReply(new Response("{}",{status:400}),{error:{code:"arbitrary_private_value"}},scopes).reason,"provider_rejected");
+ });
