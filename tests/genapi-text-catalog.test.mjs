@@ -85,10 +85,10 @@ test("only explicit server pilot IDs map to exact documented routes; fixed limit
     const f=fixture({enabled:id});
     const dto=(await f.request({action:"catalog"})).body.models.find(m=>m.id===id);
     assert.equal(dto.available,true); assert.equal(dto.reason,null);
-    const res=await f.request(chat(id,{modelId:"wrong",endpoint:"https://evil.example",max_tokens:99999,stream:true,route:"gpt-6-sol-pro",tools:[{name:"evil"}]}));
+    const res=await f.request(chat(id,{modelId:"wrong",endpoint:"https://evil.example",max_tokens:99999,max_completion_tokens:99999,stream:true,route:"gpt-6-sol-pro",tools:[{name:"evil"}]}));
     assert.equal(res.status,200);assert.equal(res.body.modelId,id);
     assert.equal(f.calls.length,1);
-    assert.deepEqual(JSON.parse(f.calls[0].init.body),{model:route,messages:[{role:"user",content:"Тест"}],max_tokens:2048,stream:false});
+    assert.deepEqual(JSON.parse(f.calls[0].init.body),{model:route,messages:[{role:"user",content:"Тест"}],...(id==="gpt-5-6-terra"?{max_completion_tokens:2048}:{max_tokens:2048}),stream:false});
     assert.equal(f.calls[0].init.redirect,"error");
   }
 });
