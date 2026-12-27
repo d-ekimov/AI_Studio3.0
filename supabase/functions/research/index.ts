@@ -1,3 +1,4 @@
+import { researchHistoryAction } from "./history.mjs";
 import { authenticatedUser, AuthError } from "../_shared/auth.mjs";
 import { researchStore } from "../_shared/research-store.mjs";
 import { postGenapiChat } from "../_shared/genapi-transport.mjs";
@@ -90,6 +91,7 @@ export function createResearchHandler({env=name=>Deno.env.get(name),fetcher=fetc
    const {user}=await authenticatedUser(request,env,fetcher);
    if(body.action==="health")return json(200,{ready:!!env("TAVILY_API_KEY"),monthlyLimit:800});
    const store=storeFactory();
+   if(["history-list","history-restore","answer-status"].includes(body.action))return json(200,await researchHistoryAction(store,user.id,body));
    if(body.action==="create"){
     if(!env("TAVILY_API_KEY"))throw new Error("В Supabase Secrets отсутствует TAVILY_API_KEY.");
     if(typeof body.query!=="string"||!body.query.trim()||body.query.length>500||!["web","deep"].includes(body.mode)||!["chat","multi"].includes(body.kind))throw new Error("Запрос для поиска: от 1 до 500 символов.");
