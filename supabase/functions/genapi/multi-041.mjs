@@ -93,6 +93,30 @@ export function createOwnerRuntime041(client,env) {
 const rejectedCodes=new Set([400,401,402,403,404,415,422,429]);
 const unknown=(reason,extras={})=>({ok:false,unknown:true,reason,...extras});
 const known=(reason,extras={})=>({ok:false,unknown:false,reason,...extras});
+// Terra is a reasoning-capable OpenAI model on the OpenAI-compatible GenAPI route.
+// Keep the exact selected model/variant and bounded cap; do not send both fields.
+export function chatCompletionLimit(modelId,limit){
+ if(!Number.isSafeInteger(limit)||limit<1||limit>2048)throw new Error("invalid_completion_limit");
+ return modelId==="gpt-5-6-terra"?{max_completion_tokens:limit}:{max_tokens:limit};
+}
+// Never persist upstream text, arbitrary codes, request bodies, or prompt excerpts.
+// Only fixed categories from known validation parameters/statuses are retained.
+function rejectionReason(httpStatus,data){
+ const e=data?.error;
+ const param=typeof e?.param==="string"?e.param:typeof data?.param==="string"?data.param:"";
+ const code=typeof e?.code==="string"?e.code:typeof data?.code==="string"?data.code:"";
+ const msg=typeof e?.message==="string"?e.message.slice(0,1200):typeof data?.message==="string"?data.message.slice(0,1200):typeof e==="string"?e.slice(0,1200):"";
+ if(httpStatus===400||httpStatus===422){
+  if(param==="max_tokens"||(/unsupported parameter|not supported|deprecated|use instead/i.test(msg)&&/(?:^|[^a-z_])max_tokens(?:[^a-z_]|$)/i.test(msg)))return "provider_unsupported_max_tokens";
+  if(param==="max_completion_tokens"||(/unsupported parameter|not supported|invalid/i.test(msg)&&/(?:^|[^a-z_])max_completion_tokens(?:[^a-z_]|$)/i.test(msg)))return "provider_completion_limit_rejected";
+  if(param==="model"||["model_not_found","invalid_model","unsupported_model"].includes(code))return "provider_model_rejected";
+  if(param==="messages"||param.startsWith("messages["))return "provider_messages_rejected";
+ }
+ if(httpStatus===402||["insufficient_quota","insufficient_balance"].includes(code))return "provider_quota_rejected";
+ if(httpStatus===401||httpStatus===403)return "provider_auth_rejected";
+ if(httpStatus===429)return "provider_rate_limited";
+ return "provider_rejected";
+}
 const safeUsage=v=>{
  if(!v||typeof v!=="object")return null;
  const out={};for(const k of ["prompt_tokens","completion_tokens","total_tokens","input_tokens","output_tokens","cached_tokens"]){
@@ -115,7 +139,7 @@ export function classifyReply(response, data, {modelId,slug,family}){
  if(!response?.ok){
   const extras={providerRef,httpStatus,reportedModel};
   const acceptedIndication=data?.request_id!=null||["processing","success","pending"].includes(data?.status);
-  return rejectedCodes.has(httpStatus)&&!acceptedIndication?known("provider_rejected",extras):unknown("provider_http_unknown",extras);
+  return rejectedCodes.has(httpStatus)&&!acceptedIndication?known(rejectionReason(httpStatus,data),extras):unknown("provider_http_unknown",extras);
  }
  if(!data||typeof data!=="object")return unknown("invalid_provider_response",{providerRef,httpStatus});
  if(reportedModel!==slug&&reportedModel!==family+"/"+slug)return unknown("model_mismatch",{providerRef,httpStatus,reportedModel});
@@ -129,9 +153,9 @@ export function classifyReply(response, data, {modelId,slug,family}){
 }
 export async function callMultiProvider({fetcher,apiKey,modelId,slug,family,messages,length,transport}){
  let response;
- try{response=await transport(apiKey,{model:slug,messages,max_tokens:({short:512,medium:1024,long:2048})[length]??2048,stream:false},fetcher);}
+ try{response=await transport(apiKey,{model:slug,messages,...chatCompletionLimit(modelId,({short:512,medium:1024,long:2048})[length]??2048),stream:false},fetcher);}
  catch(e){return unknown(e?.name==="TimeoutError"||e?.name==="AbortError"?"provider_timeout_unknown":"provider_network_unknown");}
- // A JSON body is optional on errors; record HTTP status only, never raw body.
+ // A JSON body is optional on errors; retain only fixed diagnostic categories, never raw body.
  let data=null;
  try{const raw=await response.text();if(raw.length>1500000)return unknown("oversized_provider_response",{httpStatus:response.status,providerRef:safeRef(response.headers?.get?.("x-request-id"))});data=JSON.parse(raw);}
  catch{if(response.ok)return unknown("invalid_provider_response",{httpStatus:response.status,providerRef:safeRef(response.headers?.get?.("x-request-id"))});}
