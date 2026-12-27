@@ -1,4 +1,4 @@
-name: GenAPI public metadata only (one shot)
+name: GenAPI public metadata only (bounded schema follow-up)
 on:
   push:
     branches:
