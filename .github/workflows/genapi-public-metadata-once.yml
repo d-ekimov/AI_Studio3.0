@@ -1,4 +1,4 @@
-name: GenAPI public metadata only (voice fields)
+name: GenAPI public metadata only (voice helper)
 on:
   push:
     branches:
