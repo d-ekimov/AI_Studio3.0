@@ -1,7 +1,8 @@
+import {selectMemory} from "./multi-memory.mjs";
 import {participantMessages} from "./multi-plan.mjs";
 // Execute exactly one step. Store must atomically claim a step and persist its
 // outcome; a claimed step is never automatically retried after a crash.
-export async function advanceRound({store,roundId,userId,reply,authorize}){
+export async function advanceRound({store,roundId,userId,reply,authorize,memoryStore}){
  const round=await store.load(roundId,userId);
  if(!round||round.userId!==userId)throw new Error("round_not_found");
  if(round.status!=="ready")return round;
@@ -9,7 +10,15 @@ export async function advanceRound({store,roundId,userId,reply,authorize}){
  if(index>=round.plan.participants.length)throw new Error("invalid_round");
  const participant=round.plan.participants[index];
  let messages;
- try{messages=participantMessages(round.plan,index,round.replies,round.previous??[]);}
+ let memories=[];
+ if(memoryStore){
+  if(!round.chatId||!round.branchId)throw new Error("invalid_memory_scope");
+  const scope={userId,chatId:round.chatId,branchId:round.branchId,participantId:participant.modelId};
+  const query=[round.plan.prompt,...round.replies.map(r=>r.text)].join("\n");
+  const records=await memoryStore.loadAuthorized({...scope,query});
+  memories=selectMemory({...scope,query,records,maxChars:12000});
+ }
+ try{messages=participantMessages(round.plan,index,round.replies,round.previous??[],memories);}
  catch(e){return store.stop(roundId,userId,index,"context_limit");}
  if(!await authorize({round,participant,messages}))return store.stop(roundId,userId,index,"authorization_denied");
  const claim=await store.claim(roundId,userId,index);
