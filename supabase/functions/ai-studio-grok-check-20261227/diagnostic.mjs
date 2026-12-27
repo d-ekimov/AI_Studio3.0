@@ -1,17 +1,12 @@
 // Temporary administrator-only diagnostic. No user chats, no arbitrary prompts,
 // no dynamic models, one durable claim, hard-coded 100 output tokens, no retries.
-const RUN="grok-check-20261227-2233";
-const DEADLINE=Date.parse("2026-12-27T20:05:00Z");
+const RUN="grok46-check-20261227-2239";
+const DEADLINE=Date.parse("2026-12-27T20:20:00Z");
 const PROJECT="https://zzjfceazpjpavnyyigek.supabase.co";
-const TABLE="ai_studio_grok_check_20261227";
+const TABLE="ai_studio_grok46_check_20261227";
 const PROXY="https://proxy.gen-api.ru/v1/chat/completions";
 const BALANCE="https://api.gen-api.ru/api/v1/user";
-const routes=Object.freeze({
- "grok-4":["grok-4","grok-4"],
- "grok-4-1":["grok-4-1","grok-4.1-fast-reasoning","grok-4-1-fast-reasoning"],
- "grok-4-3":["grok-4-3","grok-4.3"],
- "grok-4-7":["grok-4-7","grok-4.7"],
-});
+const routes=Object.freeze({"grok-4-6":["grok-4-6","grok-4.6"]});
 const enc=new TextEncoder();
 const json=(status,body)=>new Response(JSON.stringify(body),{status,headers:{"Content-Type":"application/json","Cache-Control":"no-store"}});
 async function equals(a,b){
@@ -49,7 +44,7 @@ function metadata(slug,res,data){
  else if(outputTokens!==null&&outputTokens>100)status="cap_exceeded";
  else if(!hasText)status="no_visible_text";
  else status=outputTokens===null?"answer_cap_unverified":"answer";
- return {slug,http:res.status,status,providerRef,reportedModel,finishReason,inputTokens,outputTokens,totalTokens};
+ return {slug,http:res.status,status,providerRef,reportedModel,finishReason,inputTokens,outputTokens,totalTokens,hasText:Boolean(hasText),reasoningTokens:safeInt(usage.completion_tokens_details?.reasoning_tokens)};
 }
 export function createDiagnostic({env,fetcher=fetch,now=Date.now}){
  const providerHeaders=key=>({Authorization:"Bearer "+key,Accept:"application/json","Content-Type":"application/json"});
@@ -61,7 +56,7 @@ export function createDiagnostic({env,fetcher=fetch,now=Date.now}){
  }
  async function one(slug,key){
   try{
-   const res=await fetcher(PROXY,{method:"POST",headers:providerHeaders(key),redirect:"error",signal:AbortSignal.timeout(35000),
+   const res=await fetcher(PROXY,{method:"POST",headers:providerHeaders(key),redirect:"error",signal:AbortSignal.timeout(90000),
     body:JSON.stringify({model:slug,messages:[{role:"user",content:"Reply exactly OK."}],max_tokens:100,stream:false})});
    let data=null;try{data=await boundedJSON(res);}catch{}
    return metadata(slug,res,data);
@@ -77,7 +72,7 @@ export function createDiagnostic({env,fetcher=fetch,now=Date.now}){
   const providerKey=env("GENAPI_API_KEY");
   if(typeof providerKey!=="string"||!providerKey.trim())return json(503,{code:"not_configured"});
   let before=null;try{before=await balance(providerKey);}catch{}
-  if(before===null||before<8)return json(402,{code:"balance_unverified_or_below_budget"});
+  if(before===null||before<2)return json(402,{code:"balance_unverified_or_below_budget"});
   // DB unique key is durable across isolates. Claim first, no external call on conflict or error.
   let claim;
   try{claim=await fetcher(PROJECT+"/rest/v1/"+TABLE,{method:"POST",headers:dbHeaders(admin),
