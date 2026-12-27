@@ -151,10 +151,11 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       const bytes=new Uint8Array(total);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
       const raw=new TextDecoder().decode(bytes);
       let body;
-      try { body = JSON.parse(raw); } catch { throw new GatewayError(400, "Некорректный JSON."); }
+      try { body = JSON.parse(raw); } catch { throw new GatewayError(total>128000?413:400, total>128000?"Слишком большой запрос.":"Некорректный JSON."); }
+      const mediaUpload=body && typeof body==="object" && !Array.isArray(body) && body.action==="media-task-create";
+      if(total>128000&&!mediaUpload)throw new GatewayError(413,"Слишком большой запрос.");
       if (!body || typeof body !== "object" || Array.isArray(body)) throw new GatewayError(400, "Некорректный запрос.");
       const isMediaTask=typeof body.action==="string"&&body.action.startsWith("media-task-");
-      if(total>128000&&!isMediaTask)throw new GatewayError(413,"Слишком большой запрос.");
       const apiKey = env("GENAPI_API_KEY");
       if (!apiKey) throw new GatewayError(503, "В Secrets Supabase отсутствует GENAPI_API_KEY.");
       if(isMediaTask)return json(200,await mediaTaskAction({body,userId:user.id,env,store:mediaTaskStore,provider:(path,payload)=>provider(path,apiKey,payload),secret:apiKey,now}));
