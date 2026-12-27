@@ -44,32 +44,7 @@ BEGIN
   FOR p IN SELECT * FROM jsonb_array_elements(p_payload) LOOP
    IF jsonb_typeof(p)<>'object' OR NOT(p ?& ARRAY['modelId','name','role','tone','instructions','length','avatar'])
     OR (p-ARRAY['modelId','name','role','tone','instructions','length','avatar'])<>'{}'::jsonb
-    OR jsonb_typeof(p->'modelId') IS DISTINCT FROM 'string' OR p->>'modelId' !~ '^[a-z0-9][a-z0-9-]{0,80}
-    OR jsonb_typeof(p->'name') IS DISTINCT FROM 'string' OR length(trim(p->>'name')) NOT BETWEEN 1 AND 80
-    OR jsonb_typeof(p->'role') IS DISTINCT FROM 'string' OR length(p->>'role')>120
-    OR jsonb_typeof(p->'tone') IS DISTINCT FROM 'string' OR length(p->>'tone')>120
-    OR jsonb_typeof(p->'instructions') IS DISTINCT FROM 'string' OR length(p->>'instructions')>12000
-    OR jsonb_typeof(p->'length') IS DISTINCT FROM 'string' OR jsonb_typeof(p->'avatar') IS DISTINCT FROM 'string' OR p->>'length' NOT IN ('short','medium','long') OR p->>'avatar' NOT IN ('model','person','star','robot') THEN RETURN false;END IF;
-   IF ((p->>'modelId')||':'||(p->>'name'))=ANY(ids) THEN RETURN false;END IF;
-   ids:=array_append(ids,(p->>'modelId')||':'||(p->>'name'));
-  END LOOP;
- ELSE RETURN false; END IF;
- RETURN true;
-EXCEPTION WHEN data_exception THEN RETURN false;
-END;$$;
-
-CREATE OR REPLACE FUNCTION public.ai_mobile_workspace_read_v1(p_expected_user uuid,p_kind text)
- RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
-DECLARE item public.ai_mobile_workspace_records%ROWTYPE;
-BEGIN
- IF NOT coalesce(public.ai_mobile_chat_cloud_authorized_v1(p_expected_user),false) THEN RAISE EXCEPTION 'account mismatch' USING ERRCODE='42501';END IF;
- IF p_kind IS NULL OR p_kind NOT IN ('projects','tasks','templates') THEN RETURN jsonb_build_object('status','invalid');END IF;
- SELECT * INTO item FROM public.ai_mobile_workspace_records WHERE user_id=p_expected_user AND kind=p_kind;
- IF NOT FOUND THEN RETURN jsonb_build_object('status','missing','kind',p_kind,'revision',0);END IF;
- RETURN jsonb_build_object('status','ready','kind',p_kind,'revision',item.revision,'payload',item.payload,'mutation_id',item.mutation_id);
-END;$$;
-
-
+    OR jsonb_typeof(p->'modelId') IS DISTINCT FROM 'string' OR p->>'modelId' !~ '^[a-z0-9][a-z0-9-]{0,80}$'
     OR jsonb_typeof(p->'name') IS DISTINCT FROM 'string' OR length(trim(p->>'name')) NOT BETWEEN 1 AND 80
     OR jsonb_typeof(p->'role') IS DISTINCT FROM 'string' OR length(p->>'role')>120
     OR jsonb_typeof(p->'tone') IS DISTINCT FROM 'string' OR length(p->>'tone')>120
