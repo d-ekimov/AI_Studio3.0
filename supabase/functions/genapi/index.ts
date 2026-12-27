@@ -5,7 +5,8 @@ import { authenticatedUser, AuthError } from "../_shared/auth.mjs";
 import { postGenapiChat } from "../_shared/genapi-transport.mjs";
 import { groundedChat } from "../_shared/grounded-chat.mjs";
 import { textCatalog, resolveTextModel, validPilotResponse } from "./text-catalog.mjs";
-import { mediaV2Catalog, mediaV2Input, MediaV2Error, DEFAULT_MEDIA_V2_POLICY, MEDIA_V2_MODELS } from "./media-v2.mjs";
+import { mediaV2Catalog, mediaV2Input, MediaV2Error, MEDIA_V2_MODELS } from "./media-v2.mjs";
+import { runtimePolicy, estimateMediaV2, createMediaV2Confirmations, sufficientProviderBalance } from "./media-v2-runtime.mjs";
 class GatewayError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -76,8 +77,9 @@ function outputUrls(data) {
   }).slice(0, 8);
 }
 
-export function createHandler({ env = name => Deno.env.get(name), fetcher = fetch, now = Date.now, attachmentTools = {}, mediaV2Policy = DEFAULT_MEDIA_V2_POLICY } = {}) {
+export function createHandler({ env = name => Deno.env.get(name), fetcher = fetch, now = Date.now, attachmentTools = {}, mediaV2Policy } = {}) {
   // Best-effort local throttling, NOT a durable quota or billing system.
+  const confirmations=createMediaV2Confirmations(now);
   const windows = new Map();
   const inFlight = new Map();
   const keyForTickets = async secret => crypto.subtle.importKey("raw", encoder.encode(`genapi-ticket-v1:${secret}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
@@ -161,7 +163,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       headers["Access-Control-Allow-Methods"] = "POST, OPTIONS";
     }
     const json = (status, body) => new Response(JSON.stringify(body), { status, headers });
-    let runningUser;
+    let runningUser, releaseMediaClaim;
     try {
       if (!origins.length) throw new GatewayError(503, "Настрой GENAPI_ALLOWED_ORIGINS в Secrets Supabase.");
       if (origin && !origins.includes(origin)) throw new GatewayError(403, "Этот адрес сайта не разрешён.");
@@ -177,7 +179,14 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       if (!apiKey) throw new GatewayError(503, "В Secrets Supabase отсутствует GENAPI_API_KEY.");
       if (body.action === "health") return json(200, { ready: true, models: MODELS, capabilities: CAPABILITIES });
       if (body.action === "catalog") return json(200, textCatalog(env, user.id));
-      if (body.action === "media-catalog-v2") return json(200, mediaV2Catalog(mediaV2Policy));
+      // Only tests explicitly inject a synthetic adapter policy. Deno.serve below uses env-gated policy.
+      const mediaPolicy=mediaV2Policy??runtimePolicy(env,user.id);
+      if (body.action === "media-catalog-v2") return json(200, {...mediaV2Catalog(mediaPolicy),quoteRequired:mediaV2Policy===undefined});
+      if(body.action==="media-quote-v2"){
+        const input=await mediaV2Input({...body,action:"media-v2"},user.id,mediaPolicy);
+        const estimate=estimateMediaV2(input,mediaPolicy);
+        return json(200,await confirmations.issue(apiKey,user.id,input,estimate));
+      }
       if (body.action === "media-status-v2") {
         if(Object.keys(body).some(k=>!["action","ticket"].includes(k)))throw new GatewayError(400,"Недопустимые поля запроса.");
         const job=await readMediaV2Ticket(apiKey,user.id,body.ticket);
@@ -196,7 +205,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         return json(200, { requestId: job.requestId, model: job.model, status: result.status === "success" ? "success" : "processing", urls: result.status === "success" ? outputUrls(result) : [] });
       }
       if (!["chat", "media", "media-v2"].includes(body.action)) throw new GatewayError(400, "Неизвестное действие.");
-      let slug, textModel, payload, mediaMode;
+      let slug, textModel, payload, mediaMode, runtimeMediaEstimate;
       if (body.action === "chat") {
         textModel = resolveTextModel(body.model, env, user.id);
         if (!textModel) throw new GatewayError(400, "Выбери текстовую модель.");
@@ -208,7 +217,15 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         }
         payload = { model: slug, messages, max_tokens: 2048, stream: false };
       } else if (body.action === "media-v2") {
-        ({slug,payload,mode:mediaMode}=await mediaV2Input(body,user.id,mediaV2Policy));
+        const {quoteTicket,...mediaBody}=body;
+        // Test-only injection keeps the offline resolver and old fixture contract isolated.
+        const input=await mediaV2Input(mediaV2Policy===undefined?mediaBody:body,user.id,mediaPolicy);
+        ({slug,payload,mode:mediaMode}=input);
+        if(mediaV2Policy===undefined){
+          const estimate=estimateMediaV2(input,mediaPolicy);
+          releaseMediaClaim=await confirmations.claim(apiKey,user.id,input,estimate,quoteTicket);
+          runtimeMediaEstimate=estimate;
+        }
       } else {
         if (typeof body.model !== "string" || !["image", "video", "audio"].includes(body.model)) throw new GatewayError(400, "Неизвестная медиа-модель.");
         slug = MODELS[body.model];
@@ -233,6 +250,11 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         try { return json(200, { ...await groundedChat({ body: { ...body, model: textModel.alias }, user, env, fetcher, messages: payload.messages, provider: value => provider("chat", apiKey, value) }), modelId: textModel.id }); }
         catch (error) { if (error instanceof GatewayError) throw error; throw new GatewayError(400, String(error.message || "Не удалось проверить поисковый ответ.").slice(0, 350)); }
       }
+      if(runtimeMediaEstimate){
+        let account;
+        try{account=await provider("user",apiKey);}catch{throw new GatewayError(503,"Не удалось проверить средства провайдера. Генерация не запущена.");}
+        if(!sufficientProviderBalance(account,runtimeMediaEstimate))throw new GatewayError(403,"Средства провайдера не подтверждены или недостаточны для закрытого теста.");
+      }
       const result = await provider(body.action === "chat" ? "chat" : `networks/${slug}`, apiKey, payload, body.action === "media-v2");
       if (body.action === "chat") {
         if (!textModel.alias && !validPilotResponse(result, slug)) throw new GatewayError(502, "GenAPI вернул неподтверждённую модель или неподдерживаемый ответ.");
@@ -253,6 +275,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       if (["TimeoutError", "AbortError"].includes(error?.name)) return json(504, { error: "Время ожидания истекло. Задача могла быть принята GenAPI; проверь кабинет перед повтором." });
       return json(502, { error: "Не удалось выполнить запрос. Проверь подключение и кабинет GenAPI перед повтором." });
     } finally {
+      releaseMediaClaim?.();
       if (runningUser) { const count = (inFlight.get(runningUser) || 1) - 1; if (count) inFlight.set(runningUser, count); else inFlight.delete(runningUser); }
     }
   };
