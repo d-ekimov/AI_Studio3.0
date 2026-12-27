@@ -8,10 +8,10 @@ const pilotRoutes = {
   "gpt-5-6-sol": "gpt-5.6-sol", "gpt-5-6-luna": "gpt-5.6-luna",
   "gpt-5-6-terra": "gpt-5.6-terra", "gpt-4-1-mini": "gpt-4.1-mini",
   "deepseek-v3-2": "deepseek-chat", "deepseek-v3": "deepseek-v3",
-  "gemini-2-5-flash": "gemini-2.5-flash-preview-04-17", "gemini-3-8-flash": "gemini-3-8-flash", "grok-4-7": "grok-4.7", "grok-4": "grok-4", "grok-3": "grok-3-beta"
+  "gemini-2-5-flash": "gemini-2.5-flash-preview-04-17", "gemini-3-8-flash": "gemini-3-8-flash", "grok-4-7": "grok-4.7", "grok-4-1": "grok-4-1-fast-reasoning", "grok-4": "grok-4", "grok-3": "grok-3-beta"
 };
 const legacy = { chatgpt: "gpt-6-sol", deepseek: "deepseek-v4-1-flash", gemini: "gemini-3-7-flash" };
-const blocked = ["grok-4-1"];
+const blocked = [];
 const chat = (model, fields = {}) => ({ action: "chat", model, messages: [{ role: "user", content: "Тест" }], ...fields });
 function fixture({ enabled, user, provider } = {}) {
   const values = { GENAPI_API_KEY: "synthetic-provider-only", GENAPI_ALLOWED_USER_IDS: "user-a", GENAPI_ALLOWED_ORIGINS: origin, SUPABASE_URL: "https://project.supabase.co", SUPABASE_ANON_KEY: "synthetic-anon-only", GENAPI_TEXT_PILOT_MODELS: enabled };

@@ -28,13 +28,13 @@ Official public base rates are RUB per 1000 input/output tokens, not balance/acc
 | gemini-3-8-flash | gemini-3-8-flash | gemini-3-8-flash | 0.1875 | 0.9375 | 1000000 / 65000 |
 | gemini-2-5-flash | gemini-2-5-flash | gemini-2.5-flash-preview-04-17 (not thinking variant) | 0.075 | 0.625 | 1050000 / 66000 |
 | grok-4-7 | grok-4-7 | grok-4.7 | 0.4 | 1.2 | 500000 / 500000 |
-| grok-4-1 | grok-4-1 | blocked; older API example listed grok-4-1-fast-non-reasoning; fresh API page only confirms reasoning default, exact non-reasoning eligibility unverified | 0.3125 family | 0.625 family | unknown / unknown |
+| grok-4-1 | grok-4-1 | grok-4-1-fast-reasoning (fresh API default; exact non-reasoning eligibility unverified) | 0.3125 family | 0.625 family | unknown / unknown |
 | grok-4 | grok-4 | grok-4 (base, premium tariff 2x published; no premium model selection) | 0.3125 | 0.625 | 131072 total limit / unknown |
 | grok-3 | grok-3 | grok-3-beta | 0.3125 | 0.625 | 131072 / 131072 |
 
 Sources: [GenAPI price list](https://gen-api.ru/pricing), [OpenAI-compatible format](https://gen-api.ru/docs/openai-format), [payment](https://gen-api.ru/docs/payment). Per-model API cards: [GPT-6 Sol](https://gen-api.ru/model/gpt-6-sol/api), [GPT-5.6 Sol](https://gen-api.ru/model/gpt-5-6-sol/api), [Luna](https://gen-api.ru/model/gpt-5-6-luna/api), [Terra](https://gen-api.ru/model/gpt-5-6-terra/api), [GPT-4.1](https://gen-api.ru/model/gpt-4-1/api), [DeepSeek V4.1](https://gen-api.ru/model/deepseek-v4-1-flash), [V3.2](https://gen-api.ru/model/deepseek-chat/api), [V3](https://gen-api.ru/model/deepseek-v3/api), [Gemini 3.7](https://gen-api.ru/model/gemini-3-7-flash/api), [3.8](https://gen-api.ru/model/gemini-3-8-flash/api), [2.5](https://gen-api.ru/model/gemini-2-5-flash/api), [Grok 4.7](https://gen-api.ru/model/grok-4-7/api), [4.1](https://gen-api.ru/model/grok-4-1/api), [4](https://gen-api.ru/model/grok-4/api), [3](https://gen-api.ru/model/grok-3/api).
 
-Prices are not current contractual account pricing. Cache and reasoning cost details, usage fields, rate limits and provider cancellation/refund remain unverified. Reasoning may already be included in total consumption; do not double-charge. The fixed 0.005 RUB/1000 billable-token markup is a future billing requirement, not implemented here.
+Grok 4.1 pricing is family-level; the selected documented reasoning default is eligible only for a separately approved bounded pilot, with reasoning billing unconfirmed. The older non-reasoning example is not present in the fresh API page and is not substituted. Prices are not current contractual account pricing. Cache and reasoning cost details, usage fields, rate limits and provider cancellation/refund remain unverified. Reasoning may already be included in total consumption; do not double-charge. The fixed 0.005 RUB/1000 billable-token markup is a future billing requirement, not implemented here.
 
 ## Rollout boundary
 

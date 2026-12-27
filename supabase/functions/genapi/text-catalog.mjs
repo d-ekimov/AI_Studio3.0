@@ -14,7 +14,7 @@ const records = Object.freeze([
   { id: "gemini-3-8-flash", family: "gemini", name: "Gemini 3.8 Flash", contextTokens: 1000000, maxOutputTokens: 65000, route: "gemini-3-8-flash" },
   { id: "gemini-2-5-flash", family: "gemini", name: "Gemini 2.5 Flash", contextTokens: 1050000, maxOutputTokens: 66000, route: "gemini-2.5-flash-preview-04-17" },
   { id: "grok-4-7", family: "grok", name: "Grok 4.7", contextTokens: 500000, maxOutputTokens: 500000, route: "grok-4.7" },
-  { id: "grok-4-1", family: "grok", name: "Grok 4.1", contextTokens: null, maxOutputTokens: null },
+  { id: "grok-4-1", family: "grok", name: "Grok 4.1", contextTokens: null, maxOutputTokens: null, route: "grok-4-1-fast-reasoning" },
   { id: "grok-4", family: "grok", name: "Grok 4", contextTokens: 131072, maxOutputTokens: null, route: "grok-4" },
   { id: "grok-3", family: "grok", name: "Grok 3", contextTokens: 131072, maxOutputTokens: 131072, route: "grok-3-beta" },
 ].map(Object.freeze));
