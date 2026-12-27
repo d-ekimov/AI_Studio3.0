@@ -59,7 +59,7 @@ export function mediaV2Catalog(policy = DEFAULT_MEDIA_V2_POLICY) {
     version:2, enabled,
     video:{model:MEDIA_V2_MODELS.video, resolutions:[...RESOLUTIONS], advertisedResolutions:[...RESOLUTIONS], pendingResolutions:[], defaultResolution:"360p", aspectRatios:["16:9","9:16"],
       rates:{currency:"RUB",unit:"second",generation:VIDEO_RUB_PER_SECOND,upscale:UPSCALE_RUB_PER_SECOND,markupPercent:5,estimateOnly:true},
-      modes:VIDEO_MODES.map(id => ({id,available:enabled&&(id==="text"||assetsAvailable(policy)),...(id==="text"||id==="image"||id==="reference"?{duration:[3,15]}:id==="extend"?{duration:[3,10]}:{maxInputDuration:15})})),
+      modes:VIDEO_MODES.map(id => ({id,available:enabled&&policy.videoEnabled!==false&&(id==="text"||assetsAvailable(policy)),...(id==="text"||id==="image"||id==="reference"?{duration:[3,15]}:id==="extend"?{duration:[3,10]}:{maxInputDuration:15})})),
       inputAssetsRequireVerification:true, synchronizedAudio:true, inputBillingVerified:false},
     audio:{model:MEDIA_V2_MODELS.audio,available:enabled&&approvedVoices.length>0,voices:approvedVoices.map(({id,label})=>({id,label})),
       turboDefault:true, languageCodes:["ru"],outputFormats:["mp3_44100_128"],maxCharacters:3000,
@@ -118,6 +118,7 @@ export async function mediaV2Input(body, userId, policy=DEFAULT_MEDIA_V2_POLICY)
     return {slug:MEDIA_V2_MODELS.audio,payload,mode:payload.turbo?"turbo":"standard"};
   }
   if(body.model!=="video") bad("Неизвестная медиа-модель.");
+  if(policy.videoEnabled===false) unavailable("Видео пока недоступно.");
   const mode=enumValue(body.mode,VIDEO_MODES,"режим");
   const shared=["action","model","mode","resolution"];
   const fields={
