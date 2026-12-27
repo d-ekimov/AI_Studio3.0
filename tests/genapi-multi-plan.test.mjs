@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {planRound,participantMessages} from "../supabase/functions/genapi/multi-plan.mjs";
-const ids=["gpt-6-sol","gpt-5-6-sol","gpt-5-6-luna","gpt-5-6-terra","gpt-4-1-mini","deepseek-v4-1-flash","deepseek-v3-2","deepseek-v3","gemini-3-7-flash","gemini-3-8-flash","gemini-2-5-flash","grok-4-7","grok-4-1","grok-4","grok-3"];
+const ids=["gpt-6-sol","gpt-5-6-sol","gpt-5-6-luna","gpt-5-6-terra","gpt-4-1-mini","deepseek-v4-1-flash","deepseek-v3-2","deepseek-v3","gemini-3-7-flash","gemini-3-8-flash","gemini-2-5-flash-lite","grok-4-7","grok-4-1","grok-4","grok-4-3"];
 const env=k=>({GENAPI_MULTI_PILOT_USER_IDS:"owner",GENAPI_TEXT_PILOT_USER_IDS:"owner",GENAPI_TEXT_PILOT_MODELS:ids.join(",")})[k];
-const activeIds=ids.filter(id=>id!=="grok-3");
+const activeIds=ids;
 const body={prompt:"Discuss",participants:activeIds.map((modelId,i)=>({modelId,name:modelId,length:"short",privateMemory:"private-"+i}))};
-test("all fourteen currently listed models retain order and receive earlier replies only",()=>{
+test("all fifteen currently listed models retain order and receive earlier replies only",()=>{
  const plan=planRound(body,env,"owner");
  const replies=[];
  for(let i=0;i<activeIds.length;i++){
@@ -18,7 +18,7 @@ test("all fourteen currently listed models retain order and receive earlier repl
 });
 test("rejects unauthorized users, duplicate IDs, and unavailable models",()=>{
  assert.throws(()=>planRound(body,env,"other"),/multi_denied/);
- assert.throws(()=>planRound({...body,participants:[...body.participants,{modelId:"grok-3",name:"Grok 3",length:"short"}]},env,"owner"),/invalid_model/);
+ for(const retired of ["grok-3","gemini-2-5-flash"])assert.throws(()=>planRound({...body,participants:[body.participants[0],{modelId:retired,name:"Retired",length:"short"}]},env,"owner"),/invalid_model/);
  assert.throws(()=>planRound({...body,participants:[body.participants[0],body.participants[0]]},env,"owner"),/invalid_model/);
  assert.throws(()=>planRound(body,k=>k==="GENAPI_MULTI_PILOT_USER_IDS"?"owner":"", "owner"),/invalid_model/);
 });

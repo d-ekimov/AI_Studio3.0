@@ -8,10 +8,10 @@ const pilotRoutes = {
   "gpt-5-6-sol": "gpt-5-6-sol", "gpt-5-6-luna": "gpt-5-6-luna",
   "gpt-5-6-terra": "gpt-5-6-terra", "gpt-4-1-mini": "gpt-4.1-mini", "grok-4-3":"grok-4-3",
   "deepseek-v3-2": "deepseek-chat", "deepseek-v3": "deepseek-v3",
-  "gemini-2-5-flash": "gemini-2.5-flash-preview-04-17", "gemini-3-8-flash": "gemini-3-8-flash", "grok-4-7": "grok-4-7", "grok-4-1": "grok-4.1-fast-reasoning", "grok-4": "grok-4"
+  "gemini-2-5-flash-lite": "gemini-2-5-flash-lite", "gemini-3-8-flash": "gemini-3-8-flash", "grok-4-7": "grok-4-7", "grok-4-1": "grok-4.1-fast-reasoning", "grok-4": "grok-4"
 };
 const legacy = { chatgpt: "gpt-6-sol", deepseek: "deepseek-v4-1-flash", gemini: "gemini-3-7-flash" };
-const blocked = ["grok-3"];
+const blocked = ["grok-3","gemini-2-5-flash"];
 const chat = (model, fields = {}) => ({ action: "chat", model, messages: [{ role: "user", content: "Тест" }], ...fields });
 function fixture({ enabled, user, provider, allowedUsers = "user-a", pilotUsers = "user-a" } = {}) {
   const values = { GENAPI_API_KEY: "synthetic-provider-only", GENAPI_ALLOWED_USER_IDS: allowedUsers, GENAPI_TEXT_PILOT_USER_IDS: pilotUsers, GENAPI_ALLOWED_ORIGINS: origin, SUPABASE_URL: "https://project.supabase.co", SUPABASE_ANON_KEY: "synthetic-anon-only", GENAPI_TEXT_PILOT_MODELS: enabled };
@@ -151,13 +151,13 @@ test("pilot needs both precise user and model allowlists and never expands exist
 
  test("catalog caps match public GenAPI parameter cards, absent limits remain unknown", async()=> {
  const f=fixture({enabled:"grok-3"});const data=(await f.request({action:"catalog"})).body;
- const limits={"gpt-6-sol":128000,"gpt-5-6-sol":128000,"gpt-5-6-luna":128000,"gpt-5-6-terra":128000,"gpt-4-1-mini":4096,"grok-4-3":500000,"deepseek-v4-1-flash":384000,"deepseek-v3-2":8000,"deepseek-v3":16000,"gemini-3-7-flash":65000,"gemini-3-8-flash":65000,"gemini-2-5-flash":65535,"grok-4-7":500000,"grok-4-1":32000,"grok-4":null};
+ const limits={"gpt-6-sol":128000,"gpt-5-6-sol":128000,"gpt-5-6-luna":128000,"gpt-5-6-terra":128000,"gpt-4-1-mini":4096,"grok-4-3":500000,"deepseek-v4-1-flash":384000,"deepseek-v3-2":8000,"deepseek-v3":16000,"gemini-3-7-flash":65000,"gemini-3-8-flash":65000,"gemini-2-5-flash-lite":8192,"grok-4-7":500000,"grok-4-1":32000,"grok-4":null};
  for(const row of data.models)assert.equal(row.maxOutputTokens,limits[row.id],row.id);
  assert.equal(data.models.find(m=>m.id==="grok-3"),undefined);
  assert.equal((await f.request(chat("grok-3"))).status,403);assert.equal(f.calls.length,0);
  });
  test("corrected proxy IDs accept only the documented exact version identity",async()=>{
- const entries=[["gpt-5-6-sol","gpt-5.6-sol","gpt-5.6-sol-pro"],["gpt-5-6-luna","gpt-5.6-luna","gpt-5.6-luna-pro"],["gpt-5-6-terra","gpt-5.6-terra","gpt-5.6-terra-pro"],["grok-4-7","grok-4.7","grok-4-6"],["grok-4-1","grok-4-1-fast-reasoning","grok-4.1-fast-non-reasoning"]];
+ const entries=[["gpt-5-6-sol","gpt-5.6-sol","gpt-5.6-sol-pro"],["gpt-5-6-luna","gpt-5.6-luna","gpt-5.6-luna-pro"],["gpt-5-6-terra","gpt-5.6-terra","gpt-5.6-terra-pro"],["grok-4-7","grok-4.7","grok-4-6"],["grok-4-1","grok-4-1-fast-reasoning","grok-4.1-fast-non-reasoning"],["gemini-2-5-flash-lite","gemini-2.5-flash-lite","gemini-2.5-flash-lite:thinking"]];
  for(const [id,exact,other] of entries){
   for(const [model,expected] of [[exact,200],[other,502]]){
    const f=fixture({enabled:id,provider:()=>response({model,choices:[{message:{content:"synthetic"}}]})});
@@ -213,4 +213,19 @@ test("Grok 4.3 explicitly replaces retired Grok 3 in selectable catalogue only; 
  }
  const prefix=fixture({enabled:id,provider:()=>response({model:"grok/grok-4.3",choices:[{message:{content:"test"}}]})});
  assert.equal((await prefix.request(chat(id))).status,200);
+});
+
+test("Gemini 2.5 Flash-Lite is a distinct owner-approved replacement, never silently retries the retired Preview",async()=>{
+ const id="gemini-2-5-flash-lite",route=id;
+ const disabled=fixture({enabled:"gemini-2-5-flash"});
+ assert.equal((await disabled.request(chat("gemini-2-5-flash"))).status,403);
+ assert.equal((await disabled.request(chat(id))).status,403);
+ assert.equal(disabled.calls.length,0);
+ const f=fixture({enabled:Object.keys(pilotRoutes).join(",")});
+ const cat=(await f.request({action:"catalog"})).body;
+ assert.equal(cat.models.length,15);assert.equal(cat.models.filter(x=>x.available).length,15);
+ assert.equal(cat.models.some(m=>m.id==="gemini-2-5-flash"),false);
+ assert.equal((await f.request(chat("gemini-2-5-flash"))).status,403);
+ assert.equal((await f.request(chat(id,{responseLength:"short",max_tokens:99999}))).status,200);
+ assert.equal(f.calls.length,1);assert.deepEqual(JSON.parse(f.calls[0].init.body),{model:route,messages:[{role:"user",content:"Тест"}],max_tokens:512,stream:false});
 });
