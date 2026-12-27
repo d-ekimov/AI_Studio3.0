@@ -1,0 +1,29 @@
+name: 0.4.1 integrated server checks
+on:
+  push:
+    branches: [work/041-integrated-server-20261227]
+permissions:
+  contents: read
+concurrency:
+  group: integrated-server-041
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: npm run build:edge
+      - run: npm run build:research
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno cache supabase/functions/genapi/index.ts
+      - run: deno cache supabase/functions/research/index.ts
