@@ -13,8 +13,8 @@ const pilotRoutes = {
 const legacy = { chatgpt: "gpt-6-sol", deepseek: "deepseek-v4-1-flash", gemini: "gemini-3-7-flash" };
 const blocked = [];
 const chat = (model, fields = {}) => ({ action: "chat", model, messages: [{ role: "user", content: "Тест" }], ...fields });
-function fixture({ enabled, user, provider } = {}) {
-  const values = { GENAPI_API_KEY: "synthetic-provider-only", GENAPI_ALLOWED_USER_IDS: "user-a", GENAPI_ALLOWED_ORIGINS: origin, SUPABASE_URL: "https://project.supabase.co", SUPABASE_ANON_KEY: "synthetic-anon-only", GENAPI_TEXT_PILOT_MODELS: enabled };
+function fixture({ enabled, user, provider, allowedUsers = "user-a", pilotUsers = "user-a" } = {}) {
+  const values = { GENAPI_API_KEY: "synthetic-provider-only", GENAPI_ALLOWED_USER_IDS: allowedUsers, GENAPI_TEXT_PILOT_USER_IDS: pilotUsers, GENAPI_ALLOWED_ORIGINS: origin, SUPABASE_URL: "https://project.supabase.co", SUPABASE_ANON_KEY: "synthetic-anon-only", GENAPI_TEXT_PILOT_MODELS: enabled };
   const calls = [];
   const handler = createHandler({ env: key => values[key], fetcher: async (url, init) => {
     if (url === "https://project.supabase.co/auth/v1/user") return response(user || { id: "user-a", factors: [] });
@@ -124,4 +124,26 @@ test("pilot calls share existing per-user throttling with legacy calls", async (
   for(let i=0;i<8;i++) assert.equal((await f.request(chat(i%2?"gpt-4-1-mini":"chatgpt"))).status,200);
   assert.equal((await f.request(chat("gpt-4-1-mini"))).status,429);
   assert.equal(f.calls.length,8);
+});
+
+test("pilot needs both precise user and model allowlists and never expands existing account access", async () => {
+  const id="gpt-4-1-mini";
+  for(const pilotUsers of [null, "", "*", "user-b", "user-a-extra"]) {
+    const f=fixture({enabled:id,pilotUsers});
+    assert.equal((await f.request({action:"catalog"})).body.models.find(m=>m.id===id).available,false);
+    assert.equal((await f.request(chat(id))).status,403);
+    assert.equal(f.calls.length,0);
+    assert.equal((await f.request(chat("chatgpt"))).status,200);
+  }
+  const other=fixture({enabled:id,allowedUsers:"user-a,user-b",pilotUsers:"user-a",user:{id:"user-b",factors:[]}});
+  const catalog=await other.request({action:"catalog"});
+  assert.equal(catalog.status,200);
+  assert.equal(catalog.body.models.find(m=>m.id===id).available,false);
+  assert.equal((await other.request(chat(id))).status,403);
+  assert.equal(other.calls.length,0);
+  assert.equal((await other.request(chat("chatgpt"))).status,200);
+  const owner=fixture({enabled:id,allowedUsers:"user-a,user-b",pilotUsers:"user-a"});
+  assert.equal((await owner.request({action:"catalog"})).body.models.find(m=>m.id===id).available,true);
+  assert.equal((await owner.request(chat(id))).status,200);
+  assert.equal(owner.calls.length,1);
 });

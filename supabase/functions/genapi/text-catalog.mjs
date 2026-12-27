@@ -19,27 +19,29 @@ const records = Object.freeze([
   { id: "grok-3", family: "grok", name: "Grok 3", contextTokens: 131072, maxOutputTokens: 131072, route: "grok-3-beta" },
 ].map(Object.freeze));
 
-function enabled(entry, env) {
+function enabled(entry, env, userId) {
   // A malformed or absent setting never grants access; names are stable product IDs, not routes.
-  return !!entry.route && (env("GENAPI_TEXT_PILOT_MODELS") || "").split(",").some(value => value.trim() === entry.id);
+  return !!entry.route && typeof userId === "string" && userId.length > 0 &&
+    (env("GENAPI_TEXT_PILOT_USER_IDS") || "").split(",").some(value => value.trim() === userId) &&
+    (env("GENAPI_TEXT_PILOT_MODELS") || "").split(",").some(value => value.trim() === entry.id);
 }
 
-export function textCatalog(env) {
+export function textCatalog(env, userId) {
   return { catalogVersion: CATALOG_VERSION, models: records.map(entry => {
     const { id, family, name, contextTokens, maxOutputTokens } = entry;
-    const available = !!entry.legacy || enabled(entry, env);
+    const available = !!entry.legacy || enabled(entry, env, userId);
     return { id, family, name, contextTokens, maxOutputTokens, available,
       reason: available ? null : entry.route ? "pilot_disabled" : "unverified_route",
       pricing: null };
   }) };
 }
 
-export function resolveTextModel(key, env) {
+export function resolveTextModel(key, env, userId) {
   if (typeof key !== "string") return null;
   const entry = records.find(entry => entry.id === key || entry.legacy === key);
   if (!entry) return null;
   if (entry.legacy) return { id: entry.id, alias: entry.legacy };
-  return enabled(entry, env) ? { id: entry.id, route: entry.route } : { id: entry.id, unavailable: true };
+  return enabled(entry, env, userId) ? { id: entry.id, route: entry.route } : { id: entry.id, unavailable: true };
 }
 
 // Strictly validate newly piloted models only, without modifying legacy compatibility.

@@ -145,7 +145,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       const apiKey = env("GENAPI_API_KEY");
       if (!apiKey) throw new GatewayError(503, "В Secrets Supabase отсутствует GENAPI_API_KEY.");
       if (body.action === "health") return json(200, { ready: true, models: MODELS, capabilities: CAPABILITIES });
-      if (body.action === "catalog") return json(200, textCatalog(env));
+      if (body.action === "catalog") return json(200, textCatalog(env, user.id));
       if (body.action === "status") {
         const job = await readTicket(apiKey, user.id, body.ticket);
         const result = await provider(`request/get/${job.requestId}`, apiKey);
@@ -156,7 +156,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       if (!["chat", "media"].includes(body.action)) throw new GatewayError(400, "Неизвестное действие.");
       let slug, textModel, payload;
       if (body.action === "chat") {
-        textModel = resolveTextModel(body.model, env);
+        textModel = resolveTextModel(body.model, env, user.id);
         if (!textModel) throw new GatewayError(400, "Выбери текстовую модель.");
         if (textModel.unavailable) throw new GatewayError(403, "Эта модель пока недоступна.");
         slug = textModel.alias ? MODELS[textModel.alias] : textModel.route;
