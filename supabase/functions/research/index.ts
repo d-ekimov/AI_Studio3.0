@@ -11,6 +11,7 @@ export async function researchStep(job,{env,fetcher=fetch,store=researchStore(en
  const begin=async(key,cost)=>{
   pendingUsage=cost===0?tokenReceipt(model,key,null):tavilyReceipt(key,cost,null);
   callId=await store.rpc("research_begin_call",{p_job:job.id,p_step:key,p_credits:cost});
+  if(typeof callId!=="string"||!/^[a-zA-Z0-9-]{1,128}$/.test(callId)){callId=null;throw new Error("Не удалось подтвердить запись исследовательского вызова. Автоповтор отключён.");}
  };
  // Existing research_calls.usage is server-only JSONB. Persist the provider's
  // evidence before interpreting content or advancing the existing queue RPC.
@@ -27,7 +28,8 @@ export async function researchStep(job,{env,fetcher=fetch,store=researchStore(en
  const finish=async(work,phase,message,sources=[],analysis=null,actual=null)=>await store.rpc("research_finish_step",{p_job:job.id,p_call:callId,p_work:work,p_phase:phase,p_message:message,p_sources:sources,p_analysis:analysis,p_actual:actual});
  const complete=async(messages,max_tokens,json=false)=>{
   if(!env("GENAPI_API_KEY"))throw new Error("Не настроен ключ GenAPI.");
-  const response=await postGenapiChat(env("GENAPI_API_KEY"),{model,messages,max_tokens,reasoning_effort:"none",stream:false,...(json?{response_format:{type:"json_object"}}:{})},fetcher,60000);
+  let response;try { response=await postGenapiChat(env("GENAPI_API_KEY"),{model,messages,max_tokens,reasoning_effort:"none",stream:false,...(json?{response_format:{type:"json_object"}}:{})},fetcher,60000); }
+  catch { throw new Error("Запрос GenAPI не завершился. Его стоимость могла быть учтена; автоматического повтора нет."); }
   if(!response.ok)throw new Error("GenAPI не выполнил исследовательский шаг (HTTP "+response.status+"). Автоповтор отключён.");
   const data=await boundedJson(response);
   await recordUsage(tokenReceipt(model,pendingUsage.stage,data?.usage));
