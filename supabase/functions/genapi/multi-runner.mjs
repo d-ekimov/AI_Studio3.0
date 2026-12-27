@@ -16,7 +16,8 @@ export async function advanceRound({store,roundId,userId,reply,authorize,memoryS
   const scope={userId,chatId:round.chatId,branchId:round.branchId,participantId:participant.modelId};
   const query=[round.plan.prompt,...round.replies.map(r=>r.text)].join("\n");
   const records=await memoryStore.loadAuthorized({...scope,query});
-  memories=selectMemory({...scope,query,records,maxChars:12000});
+  const visible=round.plan.sharePreviousRounds===false?records.filter(r=>r.visibility==='private'&&r.participantId===participant.modelId):records;
+  memories=selectMemory({...scope,query,records:visible,maxChars:12000});
  }
  try{messages=participantMessages(round.plan,index,round.replies,round.previous??[],memories);}
  catch(e){return store.stop(roundId,userId,index,"context_limit");}
