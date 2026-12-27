@@ -175,17 +175,26 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       if (body.action === "multi-status" || body.action === "multi-advance") {
         if (!csv(env("GENAPI_MULTI_PILOT_USER_IDS")).includes(user.id) || env("GENAPI_MULTI_OWNER_DIRECT")!=="true" || !multiRuntime) throw new GatewayError(403, "Мульти-ИИ пока недоступен.");
         if (typeof body.roundId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.roundId)) throw new GatewayError(400,"Некорректный раунд.");
+        if(body.action==="multi-advance"){
+          const minute=Math.floor(now()/60000);
+          if(windows.size>1000)for(const [id,w] of windows)if(w.minute!==minute)windows.delete(id);
+          const window=windows.get(user.id)||{minute,count:0};
+          if(window.minute!==minute){window.minute=minute;window.count=0;}
+          if(window.count>=15||(inFlight.get(user.id)||0)>=3)throw new GatewayError(429,"Слишком много запросов. Попробуй через минуту.");
+          window.count++;windows.set(user.id,window);
+          inFlight.set(user.id,(inFlight.get(user.id)||0)+1);runningUser=user.id;
+        }
         const {store,memoryStore,authorize}=multiRuntime;
         const round=body.action==="multi-status"?await store.load(body.roundId,user.id):await advanceRound({
           store,memoryStore,roundId:body.roundId,userId:user.id,authorize:authorize??(async()=>false),
-          reply:async ({modelId,messages})=>{
+          reply:async ({modelId,messages,length})=>{
             const model=resolveTextModel(modelId,env,user.id);
             if(!model||model.unavailable||model.id!==modelId)throw new Error("invalid_model");
             const slug=model.alias?MODELS[model.alias]:model.route;
-            const result=await provider("chat",apiKey,{model:slug,messages:validateMessages(messages),max_tokens:2048,stream:false});
+            const result=await provider("chat",apiKey,{model:slug,messages:validateMessages(messages),max_tokens:({short:512,medium:1024,long:2048})[length]??2048,stream:false});
             if(!model.alias&&!validPilotResponse(result,slug))throw new Error("invalid_reply");
             const value=result.choices?.[0]?.message?.content;
-            return {modelId,text:typeof value==="string"?value:"",usage:result.usage??null};
+            return {modelId,text:typeof value==="string"?value:Array.isArray(value)?value.map(p=>p?.text||"").join(""):"",usage:result.usage??null};
           }
         });
         if(!round||round.userId!==user.id)throw new GatewayError(404,"Раунд не найден.");
