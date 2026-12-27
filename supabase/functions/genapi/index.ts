@@ -7,6 +7,8 @@ import { groundedChat } from "../_shared/grounded-chat.mjs";
 import { createOwnerRuntime } from "./multi-owner-runtime.mjs";
 import { planRound } from "./multi-plan.mjs";
 import { advanceRound } from "./multi-runner.mjs";
+import { createMediaTaskStore, mediaTaskAction } from "./media-task-runtime.mjs";
+import { MediaV2Error } from "./media-v2.mjs";
 import { textCatalog, resolveTextModel, validPilotResponse } from "./text-catalog.mjs";
 class GatewayError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -78,7 +80,7 @@ function outputUrls(data) {
   }).slice(0, 8);
 }
 
-export function createHandler({ env = name => Deno.env.get(name), fetcher = fetch, now = Date.now, attachmentTools = {}, multiRuntime = null } = {}) {
+export function createHandler({ env = name => Deno.env.get(name), fetcher = fetch, now = Date.now, attachmentTools = {}, multiRuntime = null, mediaTaskStore = null } = {}) {
   // Best-effort local throttling, NOT a durable quota or billing system.
   const windows = new Map();
   const inFlight = new Map();
@@ -140,13 +142,22 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
       if (request.method !== "POST") throw new GatewayError(405, "Используй POST.");
       const { user, authorization, supabaseUrl, supabaseKey } = await authenticatedUser(request, env, fetcher);
-      const raw = await request.text();
-      if (encoder.encode(raw).length > 128000) throw new GatewayError(413, "Слишком большой запрос.");
+      const declaredLength=Number(request.headers.get("content-length")||0);
+      if(declaredLength>1500000)throw new GatewayError(413,"Слишком большой запрос.");
+      const chunks=[];let total=0;
+      if(request.body){const reader=request.body.getReader();
+        try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>1500000){await reader.cancel();throw new GatewayError(413,"Слишком большой запрос.");}chunks.push(value);}}
+        finally{reader.releaseLock();}}
+      const bytes=new Uint8Array(total);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+      const raw=new TextDecoder().decode(bytes);
       let body;
       try { body = JSON.parse(raw); } catch { throw new GatewayError(400, "Некорректный JSON."); }
       if (!body || typeof body !== "object" || Array.isArray(body)) throw new GatewayError(400, "Некорректный запрос.");
+      const isMediaTask=typeof body.action==="string"&&body.action.startsWith("media-task-");
+      if(total>128000&&!isMediaTask)throw new GatewayError(413,"Слишком большой запрос.");
       const apiKey = env("GENAPI_API_KEY");
       if (!apiKey) throw new GatewayError(503, "В Secrets Supabase отсутствует GENAPI_API_KEY.");
+      if(isMediaTask)return json(200,await mediaTaskAction({body,userId:user.id,env,store:mediaTaskStore,provider:(path,payload)=>provider(path,apiKey,payload),secret:apiKey,now}));
       if (body.action === "health") return json(200, { ready: true, models: MODELS, capabilities: CAPABILITIES });
       if (body.action === "catalog") return json(200, textCatalog(env, user.id));
       if (body.action === "multi-capabilities") {
@@ -255,7 +266,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       if (!/^\d+$/.test(String(requestId))) throw new GatewayError(502, "GenAPI не вернул ID задачи. Проверь личный кабинет перед повторной отправкой.");
       return json(200, { requestId, ticket: await ticket(apiKey, user.id, requestId, body.model), model: body.model });
     } catch (error) {
-      if (error instanceof GatewayError || error instanceof AuthError) return json(error.status, { error: error.message });
+      if (error instanceof GatewayError || error instanceof AuthError || error instanceof MediaV2Error) return json(error.status, { error: error.message });
       if (["TimeoutError", "AbortError"].includes(error?.name)) return json(504, { error: "Время ожидания истекло. Задача могла быть принята GenAPI; проверь кабинет перед повтором." });
       return json(502, { error: "Не удалось выполнить запрос. Проверь подключение и кабинет GenAPI перед повтором." });
     } finally {
@@ -266,11 +277,12 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
 
 if (typeof Deno !== "undefined") {
   const env=name=>Deno.env.get(name);
-  let multiRuntime=null;
-  if(env("GENAPI_MULTI_OWNER_DIRECT")==="true"&&env("SUPABASE_URL")&&env("SUPABASE_SERVICE_ROLE_KEY")){
+  let multiRuntime=null,mediaTaskStore=null;
+  if((env("GENAPI_MULTI_OWNER_DIRECT")==="true"||env("GENAPI_MEDIA_TASKS_ENABLED")==="true")&&env("SUPABASE_URL")&&env("SUPABASE_SERVICE_ROLE_KEY")){
     const {createClient}=await import("npm:@supabase/supabase-js@2.49.4");
     const client=createClient(env("SUPABASE_URL"),env("SUPABASE_SERVICE_ROLE_KEY"),{auth:{persistSession:false,autoRefreshToken:false}});
-    multiRuntime=createOwnerRuntime(client,env);
+    if(env("GENAPI_MULTI_OWNER_DIRECT")==="true")multiRuntime=createOwnerRuntime(client,env);
+    if(env("GENAPI_MEDIA_TASKS_ENABLED")==="true")mediaTaskStore=createMediaTaskStore(client);
   }
-  Deno.serve(createHandler({env,multiRuntime}));
+  Deno.serve(createHandler({env,multiRuntime,mediaTaskStore}));
 }
