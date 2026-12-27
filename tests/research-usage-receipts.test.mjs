@@ -48,7 +48,7 @@ test("Tavily preserves reported zero, fractional and over-reserve credits; malfo
  for(const value of [0,0.2,1,3]){
   const r=tavilyReceipt("extract:0",1,{credits:value,secret:"PRIVATE"});
   assert.equal(r.status,"reported");assert.equal(r.reported_credits,value);assert.equal(r.accounting_credits,value);
-  assert.equal(r.reconciliation_required,false);assert.equal(r.accounting_basis,"reported");
+  assert.equal(r.reconciliation_required,value>1);assert.equal(r.accounting_basis,"reported");
   assert.doesNotMatch(JSON.stringify(r),/PRIVATE/);
  }
  for(const usage of [null,undefined,{},[],{credits:"1"},{credits:null},{credits:-1},{credits:NaN},{credits:Infinity},{credits:Number.MAX_SAFE_INTEGER+1}]){
@@ -96,7 +96,7 @@ test("Tavily search/extract use include_usage and retain reservation-accounting 
    assert.equal(r.stage,job.phase+":0");assert.equal(r.unit,"credits");assert.equal(r.reserved_credits,1);
    const known=usage!==undefined&&usage.credits>=0;
    assert.equal(r.reported_credits,known?usage.credits:null);assert.equal(r.accounting_credits,known?usage.credits:1);
-   assert.equal(r.reconciliation_required,!known);assert.equal(f.finishes[0].p_actual,r.accounting_credits);
+   assert.equal(r.reconciliation_required,!known||usage.credits>1);assert.equal(f.finishes[0].p_actual,r.accounting_credits);
    assert.equal(f.calls[0].p_credits,1);
   }
  }
@@ -107,7 +107,7 @@ test("unknown provider transport outcome leaves reconciliation marker and no pai
   await researchStep(f.row,{env,store:f.store,fetcher:async()=>{calls++;throw new Error("sensitive-network-detail");}});
   assert.equal(calls,1);assert.equal(f.finishes.length,0);assert.equal(f.writes[0].body.usage.status,"unknown");
   assert.equal(f.writes[0].body.usage.reconciliation_required,true);assert.equal(f.patches[0].body.status,"unknown");
-  assert.doesNotMatch(JSON.stringify(f.writes[0].body),/sensitive-network-detail/);
+  assert.doesNotMatch(JSON.stringify(f.writes[0].body),/sensitive-network-detail/);assert.doesNotMatch(f.patches[0].body.error,/sensitive-network-detail/);
   assert.match(f.writes[1].path,/status=eq.requested/);
  }
 });
