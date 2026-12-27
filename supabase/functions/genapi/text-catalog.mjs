@@ -1,6 +1,7 @@
 // Versioned product IDs are independent of any upstream model key. Keep these records server-side.
 // Pilot routes are an exact immutable allowlist; unverified variants have no route.
 export const CATALOG_VERSION = 1;
+export const CHAT_LENGTH_LIMITS=Object.freeze({short:512,medium:1024,long:2048});
 const records = Object.freeze([
   { id: "gpt-6-sol", family: "openai", name: "GPT-6 Sol", contextTokens: 1050000, maxOutputTokens: 128000, legacy: "chatgpt" },
   { id: "gpt-5-6-sol", family: "openai", name: "GPT-5.6 Sol", contextTokens: 1000000, maxOutputTokens: 128000, route: "gpt-5-6-sol" },
@@ -27,7 +28,7 @@ function enabled(entry, env, userId) {
 }
 
 export function textCatalog(env, userId) {
-  return { catalogVersion: CATALOG_VERSION, models: records.map(entry => {
+  return { catalogVersion: CATALOG_VERSION, chatLengthLimits: CHAT_LENGTH_LIMITS, models: records.map(entry => {
     const { id, family, name, contextTokens, maxOutputTokens } = entry;
     const available = !!entry.legacy || enabled(entry, env, userId);
     return { id, family, name, contextTokens, maxOutputTokens, available,

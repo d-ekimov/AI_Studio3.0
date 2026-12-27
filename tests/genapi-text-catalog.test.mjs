@@ -42,6 +42,7 @@ test("catalog includes 15 unique stable product IDs, non-secret DTO and no billi
   const f=fixture(); const { status,body,headers }=await f.request({action:"catalog"});
   assert.equal(status,200); assert.equal(headers.get("cache-control"),"no-store");
   assert.equal(body.catalogVersion,1);
+  assert.deepEqual(body.chatLengthLimits,{short:512,medium:1024,long:2048});
   assert.deepEqual(new Set(body.models.map(m=>m.id)),new Set([...Object.values(legacy),...Object.keys(pilotRoutes),...blocked]));
   assert.equal(body.models.length,15);
   for(const row of body.models) {
@@ -175,3 +176,20 @@ test("pilot needs both precise user and model allowlists and never expands exist
  assert.equal(data.models.find(m=>m.id==="grok-3").reason,"unverified_route");
  assert.equal(f.calls.length,0);
  });
+test("ordinary chat accepts only bounded named output lengths, preserves old client and blocks overrides", async()=> {
+ for(const [length,limit] of Object.entries({short:512,medium:1024,long:2048})){
+  const f=fixture({enabled:"gpt-5-6-terra"});
+  for(const id of ["chatgpt","gpt-5-6-terra"]){
+   const result=await f.request(chat(id,{responseLength:length,max_tokens:99999,max_completion_tokens:99999}));
+   assert.equal(result.status,200);
+   assert.equal(JSON.parse(f.calls.at(-1).init.body).max_tokens,limit);
+  }
+  assert.equal(f.calls.length,2);
+ }
+ const rejected=fixture();
+ for(const length of [null,512,"512","__proto__","constructor","unlimited",{},true]){
+  assert.equal((await rejected.request(chat("chatgpt",{responseLength:length}))).status,400);
+ }
+ assert.equal((await rejected.request(chat("chatgpt",{responseLength:"short",researchId:"synthetic"}))).status,400);
+ assert.equal(rejected.calls.length,0);
+});

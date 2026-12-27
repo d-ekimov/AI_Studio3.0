@@ -10,7 +10,7 @@ import { advanceRound } from "./multi-runner.mjs";
 import { createOwnerRuntime041, advanceRound041, callMultiProvider, chatCompletionLimit, publicRound, MultiControlError } from "./multi-041.mjs";
 import { createMediaTaskStore, mediaTaskAction } from "./media-task-runtime.mjs";
 import { MediaV2Error } from "./media-v2.mjs";
-import { textCatalog, resolveTextModel, validPilotResponse } from "./text-catalog.mjs";
+import { textCatalog, resolveTextModel, validPilotResponse, CHAT_LENGTH_LIMITS } from "./text-catalog.mjs";
 class GatewayError extends Error {
   constructor(status, message, code) { super(message); this.status = status; this.code = code; }
 }
@@ -298,7 +298,15 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         if (!textModel.alias && (body.researchId !== undefined || body.answerRequestId !== undefined || messages.some(message => message.attachments?.length))) {
           throw new GatewayError(400, "Для этой текстовой модели пока доступны только сообщения без вложений и поиска.");
         }
-        payload = { model: slug, messages, ...chatCompletionLimit(textModel.id,2048), stream: false };
+        // Only a named server-owned choice may reduce the existing 2048 ceiling.
+        // Old clients omit it, and attachments/research keep their established contract.
+        if (body.responseLength !== undefined &&
+            (typeof body.responseLength !== "string" || !Object.hasOwn(CHAT_LENGTH_LIMITS,body.responseLength) ||
+             body.researchId !== undefined || body.answerRequestId !== undefined || messages.some(message=>message.attachments?.length))) {
+          throw new GatewayError(400,"Недопустимый режим длины ответа.");
+        }
+        const requestedLimit = body.responseLength === undefined ? 2048 : CHAT_LENGTH_LIMITS[body.responseLength];
+        payload = { model: slug, messages, ...chatCompletionLimit(textModel.id,requestedLimit), stream: false };
       } else {
         if (typeof body.model !== "string" || !["image", "video", "audio"].includes(body.model)) throw new GatewayError(400, "Неизвестная медиа-модель.");
         slug = MODELS[body.model];
