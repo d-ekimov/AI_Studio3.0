@@ -148,8 +148,12 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       if (!apiKey) throw new GatewayError(503, "В Secrets Supabase отсутствует GENAPI_API_KEY.");
       if (body.action === "health") return json(200, { ready: true, models: MODELS, capabilities: CAPABILITIES });
       if (body.action === "catalog") return json(200, textCatalog(env, user.id));
+      if (body.action === "multi-capabilities") {
+        const enabled=csv(env("GENAPI_MULTI_PILOT_USER_IDS")).includes(user.id)&&env("GENAPI_MULTI_OWNER_DIRECT")==="true"&&!!multiRuntime?.createRound;
+        return json(200,{enabled,mode:enabled?"owner_direct":"disabled",historyModes:[100,200,500],maxParticipants:15});
+      }
       if (body.action === "multi-create") {
-        if (!csv(env("GENAPI_MULTI_PILOT_USER_IDS")).includes(user.id) || !multiRuntime?.createRound) throw new GatewayError(403,"Мульти-ИИ пока недоступен.");
+        if (!csv(env("GENAPI_MULTI_PILOT_USER_IDS")).includes(user.id) || env("GENAPI_MULTI_OWNER_DIRECT")!=="true" || !multiRuntime?.createRound) throw new GatewayError(403,"Мульти-ИИ пока недоступен.");
         const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         if (![body.chatId,body.branchId,body.roundId].every(v=>typeof v==="string"&&uuid.test(v))) throw new GatewayError(400,"Некорректные идентификаторы обсуждения.");
         let plan;
@@ -160,11 +164,11 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         return json(200,{id:round.id,status:round.status,replies:round.replies,reason:round.reason??null});
       }
       if (body.action === "multi-status" || body.action === "multi-advance") {
-        if (!csv(env("GENAPI_MULTI_PILOT_USER_IDS")).includes(user.id) || !multiRuntime) throw new GatewayError(403, "Мульти-ИИ пока недоступен.");
+        if (!csv(env("GENAPI_MULTI_PILOT_USER_IDS")).includes(user.id) || env("GENAPI_MULTI_OWNER_DIRECT")!=="true" || !multiRuntime) throw new GatewayError(403, "Мульти-ИИ пока недоступен.");
         if (typeof body.roundId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.roundId)) throw new GatewayError(400,"Некорректный раунд.");
         const {store,memoryStore,authorize}=multiRuntime;
         const round=body.action==="multi-status"?await store.load(body.roundId,user.id):await advanceRound({
-          store,memoryStore,roundId:body.roundId,userId:user.id,authorize,
+          store,memoryStore,roundId:body.roundId,userId:user.id,authorize:authorize??(async()=>false),
           reply:async ({modelId,messages})=>{
             const model=resolveTextModel(modelId,env,user.id);
             if(!model||model.unavailable||model.id!==modelId)throw new Error("invalid_model");
