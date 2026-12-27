@@ -127,31 +127,31 @@ grant execute on function public.ai_sync_import_v1(uuid,text,text,jsonb,boolean,
 -- Bound app RPCs: the expected session account is immutable across asynchronous requests.
 -- Every function uses caller privileges and fails closed if the token belongs to another account.
 create function public.ai_sync_capabilities_v1(p_expected_user uuid)
-returns jsonb language sql stable security invoker set search_path='' as $
+returns jsonb language sql stable security invoker set search_path='' as $$
  select case when auth.uid() is not null and auth.uid()=p_expected_user
  then jsonb_build_object('version',1,'plain_chat_import',true,'plain_chat_restore',true)
  else jsonb_build_object('version',1,'plain_chat_import',false,'plain_chat_restore',false) end
-$;
+$$;
 create function public.ai_sync_import_bound_v1(p_expected_user uuid,p_namespace uuid,p_kind text,p_local_id text,
  p_payload jsonb,p_confirmed boolean,p_temporary boolean)
-returns jsonb language plpgsql security invoker set search_path='' as $
+returns jsonb language plpgsql security invoker set search_path='' as $$
 begin
  if auth.uid() is null or auth.uid() is distinct from p_expected_user then raise exception 'account changed' using errcode='42501';end if;
  return public.ai_sync_import_v1(p_namespace,p_kind,p_local_id,p_payload,p_confirmed,p_temporary);
-end $;
+end $$;
 create function public.ai_sync_list_v1(p_expected_user uuid,p_after uuid default null)
-returns jsonb language plpgsql stable security invoker set search_path='' as $
+returns jsonb language plpgsql stable security invoker set search_path='' as $$
 begin
  if auth.uid() is null or auth.uid() is distinct from p_expected_user then raise exception 'account changed' using errcode='42501';end if;
  return (select coalesce(jsonb_agg(to_jsonb(c) order by c.id),'[]'::jsonb) from (
  select id,title,model,created_at,updated_at from public.ai_chats
  where user_id=p_expected_user and (p_after is null or id>p_after) order by id limit 50
  ) c);
-end $;
+end $$;
 -- Restore one complete plain-text conversation only. No silent loss of linked research or attachments;
 -- the legacy app format cannot represent these records safely. Bound total text and rows.
 create function public.ai_sync_restore_chat_v1(p_expected_user uuid,p_chat uuid)
-returns jsonb language plpgsql stable security invoker set search_path='' as $
+returns jsonb language plpgsql stable security invoker set search_path='' as $$
 declare c public.ai_chats%rowtype; n bigint; chars bigint; messages jsonb; roles jsonb; unsupported boolean; source_ids jsonb;
 begin
  if auth.uid() is null or auth.uid() is distinct from p_expected_user then raise exception 'account changed' using errcode='42501';end if;
@@ -167,7 +167,7 @@ begin
  select coalesce(jsonb_agg(local_id),'[]'::jsonb) into source_ids from public.ai_sync_import_map
  where user_id=p_expected_user and entity_kind='chat' and target_id=p_chat;
  return jsonb_build_object('status','ready','id',c.id,'title',c.title,'model',c.model,'messages',messages,'roles',roles,'source_ids',source_ids);
-end $;
+end $$;
 revoke all on function public.ai_sync_capabilities_v1(uuid), public.ai_sync_import_bound_v1(uuid,uuid,text,text,jsonb,boolean,boolean), public.ai_sync_list_v1(uuid,uuid),public.ai_sync_restore_chat_v1(uuid,uuid) from public,anon,authenticated;
 grant execute on function public.ai_sync_capabilities_v1(uuid), public.ai_sync_import_bound_v1(uuid,uuid,text,text,jsonb,boolean,boolean), public.ai_sync_list_v1(uuid,uuid),public.ai_sync_restore_chat_v1(uuid,uuid) to authenticated;
 
