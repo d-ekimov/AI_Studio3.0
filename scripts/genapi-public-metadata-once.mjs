@@ -6,7 +6,7 @@ const endpoint="https://mcp.gen-api.ru/mcp";
 let session=null,protocol="2025-03-26",counter=0;
 const allowedMethods=new Set(["initialize","notifications/initialized","tools/list","tools/call"]);
 const allowedTools=new Set(["get_model_parameters","get_model_details"]);
-const allowedModels=["eleven-v4","gemini-omni-flash-1-2","recraft-v4-1"];
+const allowedModels=["eleven-v4"];
 async function rpc(method,params,notify=false) {
  if(!allowedMethods.has(method)||method==="tools/call"&&!allowedTools.has(params?.name))throw Error("Non-allowlisted MCP operation");
  const id=notify?undefined:++counter;
@@ -39,7 +39,7 @@ async function rpc(method,params,notify=false) {
  return result.result;
 }
 const wanted=new Set(["voice","resolution","duration","aspect_ratio","model","width","height","image_urls","end_image_url","reference_video_urls","video_url","output_format","language_code","turbo","stability","similarity_boost","colors","background_color","enable_safey_checker"]);
-const metadataKeys=new Set(["name","key","parameter","field","api_name","apiName","parameter_name","parameterName","field_name","fieldName","code","slug","id","type","required","default","default_value","description","title","label","value","enum","options","choices","values","allowed_values","allowedValues","possible_values","possibleValues","variants","available_values","availableValues","valid_values","validValues","enumValues","enum_values","data","list","select","items","minimum","maximum","min","max","min_value","max_value","max_size","max_items","min_items","minLength","maxLength","minItems","maxItems","multipleOf","format","schema","constraints","items","extensions","variants","format_extensions","supported_formats"]);
+const metadataKeys=new Set(["name","key","parameter","field","api_name","apiName","parameter_name","parameterName","field_name","fieldName","code","slug","id","type","required","default","default_value","description","title","label","value","enum","options","choices","values","allowed_values","allowedValues","possible_values","possibleValues","variants","available_values","availableValues","valid_values","validValues","enumValues","enum_values","data","list","select","items","minimum","maximum","min","max","min_value","max_value","max_size","max_items","min_items","minLength","maxLength","minItems","maxItems","multipleOf","format","schema","constraints","items","extensions","variants","format_extensions","supported_formats","condition","conditions","dependsOn","depends_on","show_if","visible_if","custom","custom_field","customField","custom_placeholder","placeholder","pattern"]);
 function clean(value,depth=0){
  if(depth>4)return null;
  if(typeof value==="string")return value.replace(/https?:\/\/[^\s]+/g,"[url]").slice(0,600);
@@ -98,6 +98,7 @@ try{
    const result=await rpc("tools/call",{name,arguments:{[slugKey]:slug}});
    if(result?.isError){console.log("PUBLIC_METADATA_UNAVAILABLE",name,slug);continue;}
    const selected=payloads(result).flatMap(collect);
+   const names=[];const visitNames=(v,d=0)=>{if(d>9||v===null||typeof v!=="object")return;if(Array.isArray(v)){for(const item of v)visitNames(item,d+1);return;}if(typeof v.title==="string"&&typeof v.type==="string"){names.push({title:v.title,type:v.type,keys:Object.keys(v),conditions:clean(v)});}for(const child of Object.values(v))visitNames(child,d+1);};for(const p of payloads(result))visitNames(p);console.log("PUBLIC_PARAMETER_NAMES",name,slug,JSON.stringify(names).slice(0,40000));
    const shape=(v,depth=0)=>depth>4?typeof v:Array.isArray(v)?{array:v.length,first:shape(v[0],depth+1)}:v&&typeof v==="object"?Object.fromEntries(Object.entries(v).slice(0,35).map(([k,x])=>[k,shape(x,depth+1)])):typeof v;
    if(!selected.length)console.log("PUBLIC_METADATA_SHAPE",name,slug,JSON.stringify(payloads(result).map(x=>shape(x))).slice(0,12000));
    console.log("PUBLIC_METADATA",name,slug,JSON.stringify(selected).slice(0,45000));
