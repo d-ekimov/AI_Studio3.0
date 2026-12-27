@@ -4,6 +4,7 @@ import { hydrateAttachments, CAPABILITIES } from "./attachments.mjs";
 import { authenticatedUser, AuthError } from "../_shared/auth.mjs";
 import { postGenapiChat } from "../_shared/genapi-transport.mjs";
 import { groundedChat } from "../_shared/grounded-chat.mjs";
+import { planRound } from "./multi-plan.mjs";
 import { advanceRound } from "./multi-runner.mjs";
 import { textCatalog, resolveTextModel, validPilotResponse } from "./text-catalog.mjs";
 class GatewayError extends Error {
@@ -147,6 +148,17 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       if (!apiKey) throw new GatewayError(503, "В Secrets Supabase отсутствует GENAPI_API_KEY.");
       if (body.action === "health") return json(200, { ready: true, models: MODELS, capabilities: CAPABILITIES });
       if (body.action === "catalog") return json(200, textCatalog(env, user.id));
+      if (body.action === "multi-create") {
+        if (!csv(env("GENAPI_MULTI_PILOT_USER_IDS")).includes(user.id) || !multiRuntime?.createRound) throw new GatewayError(403,"Мульти-ИИ пока недоступен.");
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if (![body.chatId,body.branchId,body.roundId].every(v=>typeof v==="string"&&uuid.test(v))) throw new GatewayError(400,"Некорректные идентификаторы обсуждения.");
+        let plan;
+        try { plan=planRound(body,env,user.id); } catch { throw new GatewayError(400,"Некорректные настройки обсуждения."); }
+        // The runtime must verify ownership, reservation and idempotency, and load history itself.
+        const round=await multiRuntime.createRound({userId:user.id,chatId:body.chatId,branchId:body.branchId,roundId:body.roundId,plan});
+        if(!round||round.userId!==user.id||round.id!==body.roundId)throw new GatewayError(403,"Раунд не подтверждён.");
+        return json(200,{id:round.id,status:round.status,replies:round.replies,reason:round.reason??null});
+      }
       if (body.action === "multi-status" || body.action === "multi-advance") {
         if (!csv(env("GENAPI_MULTI_PILOT_USER_IDS")).includes(user.id) || !multiRuntime) throw new GatewayError(403, "Мульти-ИИ пока недоступен.");
         if (typeof body.roundId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.roundId)) throw new GatewayError(400,"Некорректный раунд.");
