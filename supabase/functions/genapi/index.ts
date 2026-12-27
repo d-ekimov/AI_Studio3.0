@@ -125,7 +125,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       }catch{return false;}
     });
   }
-  async function provider(path, apiKey, body) {
+  async function provider(path, apiKey, body, mediaV2 = false) {
     const isChat = path === "chat";
     const response = isChat ? await postGenapiChat(apiKey, body, fetcher) : await fetcher(`https://api.gen-api.ru/api/v1/${path}`, {
       method: body === undefined ? "GET" : "POST",
@@ -140,7 +140,8 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         // Return only known parameter names, never upstream messages or submitted values.
         let validation;
         try { validation = (await response.json()).errors_validation; } catch {}
-        const known = ["callback_url", "prompt", "model", "width", "height", "enable_safey_checker", "videoUri", "promptText", "ratio", "text", "voice", "language_code", "turbo", "output_format", "messages", "attachments", "file", "image_urls", "end_image_url", "reference_video_urls", "video_url", "duration", "aspect_ratio", "resolution", "is_sync", "stability", "similarity_boost"];
+        const known = ["callback_url", "prompt", "model", "width", "height", "enable_safey_checker", "videoUri", "promptText", "ratio", "text", "voice", "language_code", "turbo", "output_format", "messages", "attachments", "file"];
+        if(mediaV2)known.push("image_urls", "end_image_url", "reference_video_urls", "video_url", "duration", "aspect_ratio", "resolution", "is_sync", "stability", "similarity_boost");
         const fields = validation && typeof validation === "object" ? Object.keys(validation).filter(name => known.includes(name)) : [];
         throw new GatewayError(422, fields.length ? `GenAPI отклонил параметры: ${fields.join(", ")}. Проверь значения этих полей.` : "GenAPI отклонил параметры (HTTP 422). Проверь описание, исходный файл и настройки модели.");
       }
@@ -184,7 +185,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         if(String(result.id)!==job.requestId)throw new GatewayError(502,"GenAPI вернул неподтверждённый результат.");
         const status=["processing","success","error"].includes(result.status)?result.status:result.status==="failed"?"error":"unknown";
         const urls=status==="success"?mediaV2ResultUrls(result,apiKey):[];
-        const cost=typeof result.cost==="number"&&Number.isFinite(result.cost)&&result.cost>=0?result.cost:typeof result.cost==="string"&&/^\\d{1,12}(?:\\.\\d{1,12})?$/.test(result.cost)?result.cost:null;
+        const cost=typeof result.cost==="number"&&Number.isFinite(result.cost)&&result.cost>=0?result.cost:typeof result.cost==="string"&&/^\d{1,12}(?:\.\d{1,12})?$/.test(result.cost)?result.cost:null;
         return json(200,{version:2,requestId:job.requestId,model:job.model,modelId:MEDIA_V2_MODELS[job.model],mode:job.mode,status:status==="success"&&!urls.length?"unknown":status,urls,reportedCost:cost,billingStatus:"unreconciled"});
       }
       if (body.action === "status") {
@@ -232,7 +233,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         try { return json(200, { ...await groundedChat({ body: { ...body, model: textModel.alias }, user, env, fetcher, messages: payload.messages, provider: value => provider("chat", apiKey, value) }), modelId: textModel.id }); }
         catch (error) { if (error instanceof GatewayError) throw error; throw new GatewayError(400, String(error.message || "Не удалось проверить поисковый ответ.").slice(0, 350)); }
       }
-      const result = await provider(body.action === "chat" ? "chat" : `networks/${slug}`, apiKey, payload);
+      const result = await provider(body.action === "chat" ? "chat" : `networks/${slug}`, apiKey, payload, body.action === "media-v2");
       if (body.action === "chat") {
         if (!textModel.alias && !validPilotResponse(result, slug)) throw new GatewayError(502, "GenAPI вернул неподтверждённую модель или неподдерживаемый ответ.");
         const content = result.choices?.[0]?.message?.content;
@@ -242,7 +243,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       }
       const requestId = result.request_id ?? result.id;
       if(body.action==="media-v2"){
-        if(result.model!==slug || !/^\\d{1,32}$/.test(String(requestId)) || (typeof requestId==="number"&&!Number.isSafeInteger(requestId)))throw new GatewayError(502,"GenAPI не подтвердил модель или ID задачи. Проверь кабинет перед повторной отправкой.");
+        if(result.model!==slug || !/^\d{1,32}$/.test(String(requestId)) || (typeof requestId==="number"&&!Number.isSafeInteger(requestId)))throw new GatewayError(502,"GenAPI не подтвердил модель или ID задачи. Проверь кабинет перед повторной отправкой.");
         return json(200,{version:2,requestId:String(requestId),ticket:await mediaV2Ticket(apiKey,user.id,requestId,body.model,mediaMode),model:body.model,modelId:slug,mode:mediaMode});
       }
       if (!/^\d+$/.test(String(requestId))) throw new GatewayError(502, "GenAPI не вернул ID задачи. Проверь личный кабинет перед повторной отправкой.");
