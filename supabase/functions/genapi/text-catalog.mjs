@@ -8,7 +8,6 @@ const records = Object.freeze([
   { id: "gpt-5-6-luna", family: "openai", name: "GPT-5.6 Luna", contextTokens: 1000000, maxOutputTokens: 128000, route: "gpt-5-6-luna" },
   { id: "gpt-5-6-terra", family: "openai", name: "GPT-5.6 Terra", contextTokens: 1000000, maxOutputTokens: 128000, route: "gpt-5-6-terra" },
   { id: "gpt-4-1-mini", family: "openai", name: "GPT-4.1 mini", contextTokens: 1050000, maxOutputTokens: 4096, route: "gpt-4.1-mini" },
-  { id: "gpt-4-1-nano", family: "openai", name: "GPT-4.1 nano", contextTokens: 1050000, maxOutputTokens: 4096, route: "gpt-4.1-nano" },
   { id: "deepseek-v4-1-flash", family: "deepseek", name: "DeepSeek V4.1 Flash", contextTokens: 1048576, maxOutputTokens: 384000, legacy: "deepseek" },
   { id: "deepseek-v3-2", family: "deepseek", name: "DeepSeek V3.2", contextTokens: 128000, maxOutputTokens: 8000, route: "deepseek-chat" },
   { id: "deepseek-v3", family: "deepseek", name: "DeepSeek V3", contextTokens: 64000, maxOutputTokens: 16000, route: "deepseek-v3" },
@@ -18,6 +17,7 @@ const records = Object.freeze([
   { id: "grok-4-7", family: "grok", name: "Grok 4.7", contextTokens: 500000, maxOutputTokens: 500000, route: "grok-4-7" },
   { id: "grok-4-1", family: "grok", name: "Grok 4.1", contextTokens: null, maxOutputTokens: 32000, route: "grok-4.1-fast-reasoning" },
   { id: "grok-4", family: "grok", name: "Grok 4", contextTokens: 131072, maxOutputTokens: null, route: "grok-4" },
+  { id: "grok-4-3", family: "grok", name: "Grok 4.3", contextTokens: 1000000, maxOutputTokens: 500000, route: "grok-4-3" },
 ].map(Object.freeze));
 
 function enabled(entry, env, userId) {
@@ -39,7 +39,7 @@ export function textCatalog(env, userId) {
 
 export function resolveTextModel(key, env, userId) {
   if (typeof key !== "string") return null;
-  // Retired historical ID remains explicitly unavailable; never map it to Nano.
+  // Retired historical ID remains explicitly unavailable; never map it to Grok 4.3.
   if (key === "grok-3") return {id:key,unavailable:true};
   const entry = records.find(entry => entry.id === key || entry.legacy === key);
   if (!entry) return null;
@@ -51,7 +51,7 @@ export function resolveTextModel(key, env, userId) {
 // the corresponding version spellings. Accept only the same known variant,
 // never a related Pro, non-reasoning, generic family or different model.
 const responseAliases=Object.freeze({
- "gpt-4.1-nano":[],
+ "grok-4-3":["grok-4.3"],
  "gpt-5-6-sol":["gpt-5.6-sol"],
  "gpt-5-6-luna":["gpt-5.6-luna"],
  "gpt-5-6-terra":["gpt-5.6-terra"],
