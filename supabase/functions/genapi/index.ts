@@ -182,7 +182,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         if(Object.keys(body).some(k=>!["action","ticket"].includes(k)))throw new GatewayError(400,"Недопустимые поля запроса.");
         const job=await readMediaV2Ticket(apiKey,user.id,body.ticket);
         const result=await provider(`request/get/${job.requestId}`,apiKey);
-        if(String(result.id)!==job.requestId)throw new GatewayError(502,"GenAPI вернул неподтверждённый результат.");
+        if(String(result.id)!==job.requestId||(result.model!==undefined&&result.model!==MEDIA_V2_MODELS[job.model]))throw new GatewayError(502,"GenAPI вернул неподтверждённый результат.");
         const status=["processing","success","error"].includes(result.status)?result.status:result.status==="failed"?"error":"unknown";
         const urls=status==="success"?mediaV2ResultUrls(result,apiKey):[];
         const cost=typeof result.cost==="number"&&Number.isFinite(result.cost)&&result.cost>=0?result.cost:typeof result.cost==="string"&&/^\d{1,12}(?:\.\d{1,12})?$/.test(result.cost)?result.cost:null;
