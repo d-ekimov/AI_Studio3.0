@@ -1,0 +1,21 @@
+name: One-shot research diagnostic synthetic tests
+on:
+  push:
+    branches:
+      - work/041-research-one-shot-20261227
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/research-diagnostic-one-shot.test.mjs
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno cache supabase/functions/ai-studio-research-check-20261227/index.ts
