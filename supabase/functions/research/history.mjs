@@ -3,7 +3,7 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const validUuid=value=>typeof value==="string"&&UUID.test(value);
 const modelIds={chatgpt:"gpt-6-sol",deepseek:"deepseek-v4-1-flash",gemini:"gemini-3-7-flash"};
 const statuses=["queued","running","ready","failed","unknown","cancelled"];
-const callStatuses=["reserved","started","succeeded","failed","unknown"];
+const callStatuses=["requested","succeeded","failed","unknown"];
 function requireOwned(job,userID){if(!job||job.user_id!==userID||!validUuid(job.id)||!validUuid(job.chat_id)||!validUuid(job.request_id)||typeof job.query!=="string"||job.query.length>500||!["web","deep"].includes(job.mode)||!statuses.includes(job.status))throw new Error("Исследование недоступно.");return job;}
 function parseClaim(row){
  const match=typeof row?.step_key==="string"&&row.step_key.match(/^answer:(chatgpt|deepseek|gemini):([0-9a-f-]{36})$/i);
