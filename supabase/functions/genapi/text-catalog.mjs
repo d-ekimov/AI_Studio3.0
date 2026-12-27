@@ -14,7 +14,7 @@ const records = Object.freeze([
   { id: "gemini-3-8-flash", family: "gemini", name: "Gemini 3.8 Flash", contextTokens: 1000000, maxOutputTokens: 65000, route: "gemini-3-8-flash" },
   { id: "gemini-2-5-flash-lite", family: "gemini", name: "Gemini 2.5 Flash-Lite", contextTokens: 1048576, maxOutputTokens: 8192, route: "gemini-2-5-flash-lite" },
   { id: "grok-4-7", family: "grok", name: "Grok 4.7", contextTokens: 500000, maxOutputTokens: 500000, route: "grok-4-7" },
-  { id: "grok-4-1", family: "grok", name: "Grok 4.1", contextTokens: null, maxOutputTokens: 32000, route: "grok-4-1" },
+  { id: "grok-4-6", family: "grok", name: "Grok 4.6", contextTokens: 500000, maxOutputTokens: 128000, route: "grok-4-6" },
   { id: "grok-4", family: "grok", name: "Grok 4", contextTokens: 131072, maxOutputTokens: null, route: "grok-4" },
   { id: "grok-4-3", family: "grok", name: "Grok 4.3", contextTokens: 1000000, maxOutputTokens: 500000, route: "grok-4-3" },
 ].map(Object.freeze));
@@ -38,8 +38,8 @@ export function textCatalog(env, userId) {
 
 export function resolveTextModel(key, env, userId) {
   if (typeof key !== "string") return null;
-  // Retired historical ID remains explicitly unavailable; never map it to Grok 4.3.
-  if (key === "grok-3" || key === "gemini-2-5-flash") return {id:key,unavailable:true};
+  // Retired historical IDs remain unavailable; never substitute their replacements.
+  if (key === "grok-3" || key === "grok-4-1" || key === "gemini-2-5-flash") return {id:key,unavailable:true};
   const entry = records.find(entry => entry.id === key || entry.legacy === key);
   if (!entry) return null;
   if (entry.legacy) return { id: entry.id, alias: entry.legacy };
@@ -57,7 +57,7 @@ const responseAliases=Object.freeze({
  "gpt-5-6-terra":["gpt-5.6-terra"],
  "grok-4-7":["grok-4.7"],
  // Owner approved the documented standard route after the exact subversion returned 404.
- "grok-4-1":["grok-4.1-fast-reasoning","grok-4-1-fast-reasoning"],
+ "grok-4-6":["grok-4.6"],
 });
 export function correctedModelMatches(reported,route,family){
  const aliases=responseAliases[route];
