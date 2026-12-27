@@ -4,6 +4,7 @@ import { hydrateAttachments, CAPABILITIES } from "./attachments.mjs";
 import { authenticatedUser, AuthError } from "../_shared/auth.mjs";
 import { postGenapiChat } from "../_shared/genapi-transport.mjs";
 import { groundedChat } from "../_shared/grounded-chat.mjs";
+import { advanceRound } from "./multi-runner.mjs";
 import { textCatalog, resolveTextModel, validPilotResponse } from "./text-catalog.mjs";
 class GatewayError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -75,7 +76,7 @@ function outputUrls(data) {
   }).slice(0, 8);
 }
 
-export function createHandler({ env = name => Deno.env.get(name), fetcher = fetch, now = Date.now, attachmentTools = {} } = {}) {
+export function createHandler({ env = name => Deno.env.get(name), fetcher = fetch, now = Date.now, attachmentTools = {}, multiRuntime = null } = {}) {
   // Best-effort local throttling, NOT a durable quota or billing system.
   const windows = new Map();
   const inFlight = new Map();
@@ -146,6 +147,25 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       if (!apiKey) throw new GatewayError(503, "В Secrets Supabase отсутствует GENAPI_API_KEY.");
       if (body.action === "health") return json(200, { ready: true, models: MODELS, capabilities: CAPABILITIES });
       if (body.action === "catalog") return json(200, textCatalog(env, user.id));
+      if (body.action === "multi-status" || body.action === "multi-advance") {
+        if (!csv(env("GENAPI_MULTI_PILOT_USER_IDS")).includes(user.id) || !multiRuntime) throw new GatewayError(403, "Мульти-ИИ пока недоступен.");
+        if (typeof body.roundId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.roundId)) throw new GatewayError(400,"Некорректный раунд.");
+        const {store,memoryStore,authorize}=multiRuntime;
+        const round=body.action==="multi-status"?await store.load(body.roundId,user.id):await advanceRound({
+          store,memoryStore,roundId:body.roundId,userId:user.id,authorize,
+          reply:async ({modelId,messages})=>{
+            const model=resolveTextModel(modelId,env,user.id);
+            if(!model||model.unavailable||model.id!==modelId)throw new Error("invalid_model");
+            const slug=model.alias?MODELS[model.alias]:model.route;
+            const result=await provider("chat",apiKey,{model:slug,messages:validateMessages(messages),max_tokens:2048,stream:false});
+            if(!model.alias&&!validPilotResponse(result,slug))throw new Error("invalid_reply");
+            const value=result.choices?.[0]?.message?.content;
+            return {modelId,text:typeof value==="string"?value:"",usage:result.usage??null};
+          }
+        });
+        if(!round||round.userId!==user.id)throw new GatewayError(404,"Раунд не найден.");
+        return json(200,{id:round.id,status:round.status,replies:round.replies,reason:round.reason??null});
+      }
       if (body.action === "status") {
         const job = await readTicket(apiKey, user.id, body.ticket);
         const result = await provider(`request/get/${job.requestId}`, apiKey);
