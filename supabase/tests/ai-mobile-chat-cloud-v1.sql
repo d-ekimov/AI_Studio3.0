@@ -24,8 +24,11 @@ BEGIN
  IF r->>'status'<>'saved' OR r->>'revision'<>'2' THEN RAISE EXCEPTION 'answer save';END IF;
  IF public.ai_mobile_chat_cloud_list_v1(a)->'rows'->0->'payload'<>p2 THEN RAISE EXCEPTION 'restore exact';END IF;
  IF public.ai_mobile_chat_cloud_write_v1(a,'chat-1',2,NULL,true,false)->>'status'<>'consent_required' THEN RAISE EXCEPTION 'unconfirmed delete';END IF;
- IF public.ai_mobile_chat_cloud_write_v1(a,'chat-1',1,NULL,true,true)->>'status'<>'conflict' THEN RAISE EXCEPTION 'stale delete';END IF;
- IF public.ai_mobile_chat_cloud_write_v1(a,'33333333-3333-4333-8333-333333333333',0,NULL,true,true)->>'status'<>'attachments_remaining' THEN RAISE EXCEPTION 'storage orphan permitted';END IF;
+ IF public.ai_mobile_chat_cloud_prepare_delete_v1(a,'chat-1',1,true)->>'status'<>'conflict' THEN RAISE EXCEPTION 'stale delete';END IF;
+ IF public.ai_mobile_chat_cloud_write_v1(a,'chat-1',2,NULL,true,true)->>'status'<>'prepare_required' THEN RAISE EXCEPTION 'delete bypass';END IF;
+ r:=public.ai_mobile_chat_cloud_prepare_delete_v1(a,'33333333-3333-4333-8333-333333333333',0,true);
+ IF r->>'status'<>'ready' OR r->>'revision'<>'1' OR r->'linked_ids' <> '["33333333-3333-4333-8333-333333333333"]'::jsonb THEN RAISE EXCEPTION 'attachment plan';END IF;
+ IF public.ai_mobile_chat_cloud_write_v1(a,'33333333-3333-4333-8333-333333333333',1,NULL,true,true)->>'status'<>'attachments_remaining' THEN RAISE EXCEPTION 'storage orphan permitted';END IF;
  BEGIN PERFORM public.ai_mobile_chat_cloud_write_v1(b,'chat-1',0,p,false,false);RAISE EXCEPTION 'foreign write';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
  BEGIN PERFORM count(*) FROM public.ai_mobile_chat_records;RAISE EXCEPTION 'direct read';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
  PERFORM set_config('request.jwt.claim.sub',b::text,true);
@@ -33,12 +36,25 @@ BEGIN
  PERFORM set_config('request.jwt.claims','{"aal":"aal2"}',true);
  IF jsonb_array_length(public.ai_mobile_chat_cloud_list_v1(b)->'rows')<>0 THEN RAISE EXCEPTION 'cross-account read';END IF;
  PERFORM set_config('request.jwt.claim.sub',a::text,true);
- r:=public.ai_mobile_chat_cloud_write_v1(a,'chat-1',2,NULL,true,true);
- IF r->>'status'<>'saved' OR r->>'revision'<>'3' THEN RAISE EXCEPTION 'cloud delete';END IF;
- r:=public.ai_mobile_chat_cloud_list_v1(a)->'rows'->0;
+ r:=public.ai_mobile_chat_cloud_prepare_delete_v1(a,'chat-1',2,true);
+ IF r->>'status'<>'ready' OR r->>'revision'<>'3' THEN RAISE EXCEPTION 'prepare delete';END IF;
+ IF public.ai_mobile_chat_cloud_write_v1(a,'chat-1',3,p2,false,false)->>'status'<>'deleting' THEN RAISE EXCEPTION 'edit during deletion';END IF;
+ IF public.ai_mobile_chat_cloud_prepare_delete_v1(a,'chat-1',2,true)->>'revision'<>'3' THEN RAISE EXCEPTION 'prepare idempotency';END IF;
+ r:=public.ai_mobile_chat_cloud_write_v1(a,'chat-1',3,NULL,true,true);
+ IF r->>'status'<>'saved' OR r->>'revision'<>'4' THEN RAISE EXCEPTION 'cloud delete';END IF;
+ SELECT v INTO r FROM jsonb_array_elements(public.ai_mobile_chat_cloud_list_v1(a)->'rows') v WHERE v->>'id'='chat-1';
  IF r->>'deleted'<>'true' OR r->'payload'<>'null'::jsonb THEN RAISE EXCEPTION 'tombstone contains content';END IF;
  IF public.ai_mobile_chat_cloud_write_v1(a,'chat-1',2,p2,false,false)->>'status'<>'deleted' THEN RAISE EXCEPTION 'resurrection';END IF;
- IF public.ai_mobile_chat_cloud_write_v1(a,'mapped-local',0,NULL,true,true)->>'status'<>'saved' THEN RAISE EXCEPTION 'mapped delete';END IF;
+ IF public.ai_mobile_chat_cloud_prepare_delete_v1(a,'mapped-local',0,true)->>'status'<>'ready' THEN RAISE EXCEPTION 'mapped prepare';END IF;
+ IF public.ai_mobile_chat_cloud_write_v1(a,'mapped-local',1,NULL,true,true)->>'status'<>'saved' THEN RAISE EXCEPTION 'mapped delete';END IF;
  IF EXISTS(SELECT 1 FROM public.ai_chats WHERE id='55555555-5555-4555-8555-555555555555') THEN RAISE EXCEPTION 'legacy linked chat remains';END IF;
-END;$$;
+END;$;
+-- Simulate the official storage API successfully deleting the last owned object.
+RESET ROLE;
+DELETE FROM storage.objects WHERE name='11111111-1111-4111-8111-111111111111/chat/33333333-3333-4333-8333-333333333333/44444444-4444-4444-8444-444444444444.txt';
+SET LOCAL ROLE authenticated;
+DO $ BEGIN
+ IF public.ai_mobile_chat_cloud_write_v1('11111111-1111-4111-8111-111111111111','33333333-3333-4333-8333-333333333333',1,NULL,true,true)->>'status'<>'saved' THEN RAISE EXCEPTION 'finish after storage removal';END IF;
+ IF EXISTS(SELECT 1 FROM public.ai_chats WHERE id='33333333-3333-4333-8333-333333333333') THEN RAISE EXCEPTION 'attachment legacy chat remains';END IF;
+END;$;
 ROLLBACK;

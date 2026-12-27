@@ -5,10 +5,11 @@ CREATE TABLE public.ai_mobile_chat_records (
  id text NOT NULL CHECK(id ~ '^[A-Za-z0-9._:-]{1,128}$'),
  revision bigint NOT NULL DEFAULT 1 CHECK(revision>0),
  deleted boolean NOT NULL DEFAULT false,
+ deleting boolean NOT NULL DEFAULT false,
  payload jsonb,
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(user_id,id),
- CHECK((deleted AND payload IS NULL) OR (NOT deleted AND payload IS NOT NULL AND jsonb_typeof(payload)='object' AND octet_length(payload::text)<=1000000))
+ CHECK((deleted AND NOT deleting AND payload IS NULL) OR (NOT deleted AND ((deleting AND payload IS NULL) OR (payload IS NOT NULL AND jsonb_typeof(payload)='object' AND octet_length(payload::text)<=1000000))))
 );
 ALTER TABLE public.ai_mobile_chat_records ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.ai_mobile_chat_records FROM PUBLIC,anon,authenticated;
@@ -64,6 +65,40 @@ BEGIN
  END IF;
  RETURN true;
 END;$$;
+CREATE FUNCTION public.ai_mobile_chat_linked_ids_v1(p_user uuid,p_id text) RETURNS uuid[]
+ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
+DECLARE legacy uuid;linked uuid[];
+BEGIN
+ IF p_id~'^(cloud-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN legacy:=replace(p_id,'cloud-','')::uuid;END IF;
+ SELECT coalesce(array_agg(c.id),'{}'::uuid[]) INTO linked FROM public.ai_chats c
+ WHERE c.user_id=p_user AND (c.id=legacy OR EXISTS(SELECT 1 FROM public.ai_sync_import_map m WHERE m.user_id=p_user AND m.entity_kind='chat' AND m.local_id=p_id AND m.target_id=c.id));
+ RETURN linked;
+END;$$;
+REVOKE ALL ON FUNCTION public.ai_mobile_chat_linked_ids_v1(uuid,text) FROM PUBLIC,anon,authenticated;
+CREATE FUNCTION public.ai_mobile_chat_cloud_prepare_delete_v1(p_expected_user uuid,p_id text,p_revision bigint,p_confirmed boolean)
+ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE old public.ai_mobile_chat_records%ROWTYPE; rev bigint;
+BEGIN
+ IF NOT coalesce(public.ai_mobile_chat_cloud_authorized_v1(p_expected_user),false) THEN RAISE EXCEPTION 'account mismatch' USING ERRCODE='42501';END IF;
+ IF p_confirmed IS DISTINCT FROM true THEN RETURN jsonb_build_object('status','consent_required');END IF;
+ IF p_id IS NULL OR p_id!~'^[A-Za-z0-9._:-]{1,128}$' OR p_revision IS NULL OR p_revision<0 THEN RETURN jsonb_build_object('status','invalid');END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(p_expected_user::text||':cloud-chat:'||p_id,0));
+ SELECT * INTO old FROM public.ai_mobile_chat_records WHERE user_id=p_expected_user AND id=p_id FOR UPDATE;
+ IF FOUND THEN
+  IF old.deleted THEN RETURN jsonb_build_object('status','deleted','revision',old.revision);END IF;
+  IF old.deleting THEN RETURN jsonb_build_object('status','ready','revision',old.revision,'linked_ids',public.ai_mobile_chat_linked_ids_v1(p_expected_user,p_id));END IF;
+  IF p_revision<>old.revision THEN RETURN jsonb_build_object('status','conflict','revision',old.revision);END IF;
+  rev:=old.revision+1;
+  UPDATE public.ai_mobile_chat_records SET revision=rev,deleting=true,updated_at=clock_timestamp() WHERE user_id=p_expected_user AND id=p_id;
+ ELSE
+  IF p_revision<>0 THEN RETURN jsonb_build_object('status','conflict','revision',0);END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(p_expected_user::text||':cloud-chat-capacity',0));
+  IF (SELECT count(*) FROM public.ai_mobile_chat_records WHERE user_id=p_expected_user)>=5000 THEN RETURN jsonb_build_object('status','capacity');END IF;
+  rev:=1;
+  INSERT INTO public.ai_mobile_chat_records(user_id,id,revision,deleting) VALUES(p_expected_user,p_id,rev,true);
+ END IF;
+ RETURN jsonb_build_object('status','ready','revision',rev,'linked_ids',public.ai_mobile_chat_linked_ids_v1(p_expected_user,p_id));
+END;$$;
 CREATE FUNCTION public.ai_mobile_chat_cloud_write_v1(p_expected_user uuid,p_id text,p_revision bigint,p_payload jsonb,p_deleted boolean,p_confirmed boolean)
  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE old public.ai_mobile_chat_records%ROWTYPE;newrev bigint; legacy uuid; prefix text; linked uuid[];
@@ -82,10 +117,13 @@ BEGIN
    IF p_deleted THEN RETURN jsonb_build_object('status','replayed','revision',old.revision);END IF;
    RETURN jsonb_build_object('status','deleted','revision',old.revision);
   END IF;
+  IF old.deleting AND NOT p_deleted THEN RETURN jsonb_build_object('status','deleting','revision',old.revision);END IF;
+  IF p_deleted AND NOT old.deleting THEN RETURN jsonb_build_object('status','prepare_required','revision',old.revision);END IF;
   IF NOT p_deleted AND old.payload=p_payload THEN RETURN jsonb_build_object('status','replayed','revision',old.revision);END IF;
   IF p_revision<>old.revision THEN RETURN jsonb_build_object('status','conflict','revision',old.revision);END IF;
   newrev:=old.revision+1;
  ELSE
+  IF p_deleted THEN RETURN jsonb_build_object('status','prepare_required','revision',0);END IF;
   IF p_revision<>0 THEN RETURN jsonb_build_object('status','conflict','revision',0);END IF;
   -- Serialize cap check across different chat IDs from the same account.
   PERFORM pg_advisory_xact_lock(hashtextextended(p_expected_user::text||':cloud-chat-capacity',0));
@@ -95,9 +133,7 @@ BEGIN
  IF p_deleted THEN
   -- Legacy imports may have a different server chat ID. Resolve only explicit
   -- own mappings and the exact linked UUID; no title/date/model guessing.
-  IF p_id~'^(cloud-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN legacy:=replace(p_id,'cloud-','')::uuid;END IF;
-  SELECT coalesce(array_agg(c.id),'{}'::uuid[]) INTO linked FROM public.ai_chats c
-   WHERE c.user_id=p_expected_user AND (c.id=legacy OR EXISTS(SELECT 1 FROM public.ai_sync_import_map m WHERE m.user_id=p_expected_user AND m.entity_kind='chat' AND m.local_id=p_id AND m.target_id=c.id));
+  linked:=public.ai_mobile_chat_linked_ids_v1(p_expected_user,p_id);
   FOREACH legacy IN ARRAY linked LOOP
    prefix:=p_expected_user::text||'/chat/'||legacy::text||'/';
    IF EXISTS(SELECT 1 FROM storage.objects WHERE bucket_id='chat-attachments' AND left(name,length(prefix))=prefix) THEN RETURN jsonb_build_object('status','attachments_remaining');END IF;
@@ -107,24 +143,24 @@ BEGIN
  IF newrev=1 THEN
   INSERT INTO public.ai_mobile_chat_records(user_id,id,revision,deleted,payload) VALUES(p_expected_user,p_id,newrev,p_deleted,p_payload);
  ELSE
-  UPDATE public.ai_mobile_chat_records SET revision=newrev,deleted=p_deleted,payload=p_payload,updated_at=clock_timestamp() WHERE user_id=p_expected_user AND id=p_id;
+  UPDATE public.ai_mobile_chat_records SET revision=newrev,deleted=p_deleted,deleting=false,payload=p_payload,updated_at=clock_timestamp() WHERE user_id=p_expected_user AND id=p_id;
  END IF;
  RETURN jsonb_build_object('status','saved','revision',newrev);
 END;$$;
 CREATE FUNCTION public.ai_mobile_chat_cloud_list_v1(p_expected_user uuid,p_after text DEFAULT NULL)
  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
-DECLARE payload jsonb; next_id text;
+DECLARE result_rows jsonb; next_id text;
 BEGIN
  IF NOT coalesce(public.ai_mobile_chat_cloud_authorized_v1(p_expected_user),false) THEN RAISE EXCEPTION 'account mismatch' USING ERRCODE='42501';END IF;
  IF p_after IS NOT NULL AND p_after !~ '^[A-Za-z0-9._:-]{1,128}$' THEN RAISE EXCEPTION 'invalid cursor' USING ERRCODE='22023';END IF;
- SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY s.id),'[]'::jsonb),max(s.id) INTO payload,next_id FROM (
-  SELECT id,revision,deleted,payload,updated_at FROM public.ai_mobile_chat_records
+ SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY s.id),'[]'::jsonb),max(s.id) INTO result_rows,next_id FROM (
+  SELECT id,revision,deleted,deleting,payload,updated_at FROM public.ai_mobile_chat_records
   WHERE user_id=p_expected_user AND (p_after IS NULL OR id>p_after) ORDER BY id LIMIT 5
  ) s;
- IF jsonb_array_length(payload)<5 THEN next_id:=NULL;END IF;
- RETURN jsonb_build_object('rows',payload,'next_after',next_id);
+ IF jsonb_array_length(result_rows)<5 THEN next_id:=NULL;END IF;
+ RETURN jsonb_build_object('rows',result_rows,'next_after',next_id);
 END;$$;
 REVOKE ALL ON FUNCTION public.ai_mobile_chat_cloud_capabilities_v1(uuid),public.ai_mobile_chat_payload_valid_v1(uuid,text,jsonb),
- public.ai_mobile_chat_cloud_write_v1(uuid,text,bigint,jsonb,boolean,boolean),public.ai_mobile_chat_cloud_list_v1(uuid,text) FROM PUBLIC,anon,authenticated;
+ public.ai_mobile_chat_cloud_prepare_delete_v1(uuid,text,bigint,boolean),public.ai_mobile_chat_cloud_write_v1(uuid,text,bigint,jsonb,boolean,boolean),public.ai_mobile_chat_cloud_list_v1(uuid,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.ai_mobile_chat_cloud_capabilities_v1(uuid),
- public.ai_mobile_chat_cloud_write_v1(uuid,text,bigint,jsonb,boolean,boolean),public.ai_mobile_chat_cloud_list_v1(uuid,text) TO authenticated;
+ public.ai_mobile_chat_cloud_prepare_delete_v1(uuid,text,bigint,boolean),public.ai_mobile_chat_cloud_write_v1(uuid,text,bigint,jsonb,boolean,boolean),public.ai_mobile_chat_cloud_list_v1(uuid,text) TO authenticated;
