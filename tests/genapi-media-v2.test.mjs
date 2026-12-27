@@ -34,7 +34,8 @@ test("default deployment: media v2 catalog is truthful and generation fails clos
   assert.equal(cat.body.video.model,"gemini-omni-flash-1-2");
   assert.ok(cat.body.video.modes.every(m=>!m.available));
   assert.deepEqual(cat.body.audio.voices,[]);
-  assert.deepEqual(cat.body.video.pendingResolutions,["4K"]);
+  assert.deepEqual(cat.body.video.pendingResolutions,[]);
+  assert.ok(cat.body.video.resolutions.includes("4k"));
   assert.ok(!cat.body.video.resolutions.includes("4K"));
   for(const body of [textVideo,audio])assert.equal((await f.request(body)).status,403);
   assert.equal((await f.request({action:"media-catalog-v2"},false)).status,401);
@@ -192,4 +193,10 @@ test("status rejects mismatched upstream id or model with no content leakage",as
     const restored=await f.request({action:"media-status-v2",ticket:started.body.ticket});
     assert.equal(restored.status,502);assert.doesNotMatch(JSON.stringify(restored.body),/secret.mp4/);assert.equal(f.calls.length,2);
   }
+});
+
+test("public metadata exact lowercase 4k is forwarded without guessing",async()=>{
+ const f=fixture();const r=await f.request({...textVideo,resolution:"4k"});
+ assert.equal(r.status,200);assert.equal(f.calls[0].body.resolution,"4k");
+ const cat=await f.request({action:"media-catalog-v2"});assert.equal(cat.body.video.rates.generation["4k"],61);
 });
