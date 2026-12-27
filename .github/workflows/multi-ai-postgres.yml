@@ -1,0 +1,36 @@
+name: Multi AI PostgreSQL checks
+on:
+  push:
+    branches: [work/multi-coordinator-draft-20261227]
+permissions:
+  contents: read
+jobs:
+  migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: test
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare isolated roles
+        run: psql -v ON_ERROR_STOP=1 -c "create role anon; create role authenticated; create role service_role bypassrls;"
+      - name: Apply draft migrations
+        run: |
+          for file in supabase/migrations/20261227000[1-8]_multi_*.sql; do
+            echo "Checking $file"
+            psql -v ON_ERROR_STOP=1 -f "$file"
+          done
+      - name: Verify restricted access
+        run: |
+          psql -v ON_ERROR_STOP=1 -c "select case when has_function_privilege('authenticated','public.multi_list_chats(uuid)','EXECUTE') then 1/0 else 1 end;"
+          psql -v ON_ERROR_STOP=1 -c "set role service_role; select * from public.multi_list_chats('00000000-0000-0000-0000-000000000001');"
