@@ -49,7 +49,7 @@ test("catalog includes 15 unique stable product IDs, non-secret DTO and no billi
     assert.ok(["openai","deepseek","gemini","grok"].includes(row.family));
     assert.equal(row.pricing,null);
     assert.equal(row.available,Object.values(legacy).includes(row.id));
-    assert.equal(row.reason,row.available?null:blocked.includes(row.id)?"provider_model_unlisted":"pilot_disabled");
+    assert.equal(row.reason,row.available?null:blocked.includes(row.id)?"unverified_route":"pilot_disabled");
   }
   assert.equal(f.calls.length,0);
   assert.ok(!JSON.stringify(body).includes("synthetic-provider-only"));
@@ -164,4 +164,14 @@ test("pilot needs both precise user and model allowlists and never expands exist
    const payload=JSON.parse(f.calls[0].init.body);assert.equal(payload.model,pilotRoutes[id]);assert.equal(payload.max_tokens,2048);assert.equal(payload.max_completion_tokens,undefined);
   }
  }
+ });
+ test("catalog v1 remains parseable in installed Android 0.4.0 with one unlisted model",async()=>{
+ const f=fixture({enabled:[...Object.keys(pilotRoutes),...blocked].join(",")});
+ const data=(await f.request({action:"catalog"})).body;
+ const allowedReasons=new Set(["pilot_disabled","unverified_route","model_choice_pending"]);
+ assert.equal(data.catalogVersion,1);assert.equal(data.models.length,15);
+ assert.ok(data.models.every(m=>m.available?m.reason===null:allowedReasons.has(m.reason)));
+ assert.equal(data.models.filter(m=>m.available).length,14);
+ assert.equal(data.models.find(m=>m.id==="grok-3").reason,"unverified_route");
+ assert.equal(f.calls.length,0);
  });
