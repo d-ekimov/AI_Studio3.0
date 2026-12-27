@@ -1,0 +1,21 @@
+name: One-shot Grok diagnostic synthetic tests
+on:
+  push:
+    branches: [work/041-grok-one-shot-20261227]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/grok-diagnostic-one-shot.test.mjs
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno cache supabase/functions/ai-studio-grok-check-20261227/index.ts
