@@ -29,3 +29,22 @@ test("previous rounds are excluded when disabled",()=>{
  const plan=planRound({...body,sharePreviousRounds:false},env,"owner");
  assert.ok(!participantMessages(plan,0,[],[{text:"old-secret"}]).some(m=>m.content.includes("old-secret")));
 });
+
+test("expanded history modes retain recent rounds in order",()=>{
+ const previous=Array.from({length:5000},(_,i)=>({text:"history-"+i}));
+ for(const [historyMode,count] of [["economy",100],["standard",200],["extended",500]]){
+  const plan=planRound({...body,historyMode},env,"owner");
+  const messages=participantMessages(plan,0,[],previous);
+  const transcript=JSON.parse(messages.slice(2).map(m=>m.content).join(""));
+  assert.equal(transcript.previous.length,count);
+  assert.equal(transcript.previous[0].text,"history-"+(5000-count));
+  assert.equal(transcript.previous.at(-1).text,"history-4999");
+ }
+ assert.equal(previous.length,5000);
+});
+test("large old history does not crowd out current replies",()=>{
+ const plan=planRound(body,env,"owner");
+ const messages=participantMessages(plan,1,[{modelId:ids[0],text:"current-reply"}],Array.from({length:500},()=>({text:"x".repeat(5000)})));
+ assert.ok(messages.map(m=>m.content).join("").includes("current-reply"));
+ assert.ok(messages.reduce((n,m)=>n+m.content.length,0)<=60000);
+});
