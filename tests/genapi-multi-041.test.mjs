@@ -138,3 +138,19 @@ test("real gateway action contract: owner gate, Terra sequence, stale advance, c
  assert.equal(nested.reason,"provider_model_rejected");assert.ok(!JSON.stringify(nested).includes("private request detail"));
  assert.equal(classifyReply(new Response("{}",{status:400}),{error:{code:"arbitrary_private_value"}},scopes).reason,"provider_rejected");
  });
+
+test("Grok 4.3 Multi-ИИ uses exact proxy model and cap, rejects other Grok versions",async()=>{
+ const messages=[{role:"user",content:"synthetic"}],calls=[];
+ const scope={modelId:"grok-4-3",slug:"grok-4-3",family:"grok",messages,length:"short"};
+ const reply=await callMultiProvider({...scope,transport:async(_key,payload)=>{calls.push(payload);return new Response(JSON.stringify({model:"grok/grok-4.3",choices:[{message:{content:"synthetic reply"}}]}),{status:200});}});
+ assert.equal(reply.ok,true);assert.equal(reply.modelId,scope.modelId);assert.deepEqual(calls,[{model:scope.slug,messages,max_tokens:512,stream:false}]);
+ for(const model of ["grok-4.1-fast-reasoning","grok-3-beta"])assert.equal(classifyReply(new Response("{}",{status:200}),{model,choices:[{message:{content:"wrong"}}]},scope).reason,"model_mismatch");
+});
+
+test("Gemini 2.5 Flash-Lite Multi-ИИ uses exact listed slug and cap, accepts documented native alias only",async()=>{
+ const messages=[{role:"user",content:"synthetic"}],calls=[];
+ const scope={modelId:"gemini-2-5-flash-lite",slug:"gemini-2-5-flash-lite",family:"gemini",messages,length:"short"};
+ const reply=await callMultiProvider({...scope,transport:async(_key,payload)=>{calls.push(payload);return new Response(JSON.stringify({model:"gemini-2.5-flash-lite",choices:[{message:{content:"synthetic reply"}}]}),{status:200});}});
+ assert.equal(reply.ok,true);assert.equal(reply.modelId,scope.modelId);assert.deepEqual(calls,[{model:scope.slug,messages,max_tokens:512,stream:false}]);
+ for(const model of ["gemini-2.5-flash-preview-04-17","gemini-2.5-flash-lite:thinking","gemini-3-8-flash"])assert.equal(classifyReply(new Response("{}",{status:200}),{model,choices:[{message:{content:"wrong"}}]},scope).reason,"model_mismatch");
+});

@@ -12,11 +12,11 @@ const records = Object.freeze([
   { id: "deepseek-v3", family: "deepseek", name: "DeepSeek V3", contextTokens: 64000, maxOutputTokens: 16000, route: "deepseek-v3" },
   { id: "gemini-3-7-flash", family: "gemini", name: "Gemini 3.7 Flash", contextTokens: 1000000, maxOutputTokens: 65000, legacy: "gemini" },
   { id: "gemini-3-8-flash", family: "gemini", name: "Gemini 3.8 Flash", contextTokens: 1000000, maxOutputTokens: 65000, route: "gemini-3-8-flash" },
-  { id: "gemini-2-5-flash", family: "gemini", name: "Gemini 2.5 Flash", contextTokens: 1050000, maxOutputTokens: 65535, route: "gemini-2.5-flash-preview-04-17" },
+  { id: "gemini-2-5-flash-lite", family: "gemini", name: "Gemini 2.5 Flash-Lite", contextTokens: 1048576, maxOutputTokens: 8192, route: "gemini-2-5-flash-lite" },
   { id: "grok-4-7", family: "grok", name: "Grok 4.7", contextTokens: 500000, maxOutputTokens: 500000, route: "grok-4-7" },
   { id: "grok-4-1", family: "grok", name: "Grok 4.1", contextTokens: null, maxOutputTokens: 32000, route: "grok-4.1-fast-reasoning" },
   { id: "grok-4", family: "grok", name: "Grok 4", contextTokens: 131072, maxOutputTokens: null, route: "grok-4" },
-  { id: "grok-3", family: "grok", name: "Grok 3", contextTokens: 131072, maxOutputTokens: null },
+  { id: "grok-4-3", family: "grok", name: "Grok 4.3", contextTokens: 1000000, maxOutputTokens: 500000, route: "grok-4-3" },
 ].map(Object.freeze));
 
 function enabled(entry, env, userId) {
@@ -38,6 +38,8 @@ export function textCatalog(env, userId) {
 
 export function resolveTextModel(key, env, userId) {
   if (typeof key !== "string") return null;
+  // Retired historical ID remains explicitly unavailable; never map it to Grok 4.3.
+  if (key === "grok-3" || key === "gemini-2-5-flash") return {id:key,unavailable:true};
   const entry = records.find(entry => entry.id === key || entry.legacy === key);
   if (!entry) return null;
   if (entry.legacy) return { id: entry.id, alias: entry.legacy };
@@ -48,6 +50,8 @@ export function resolveTextModel(key, env, userId) {
 // the corresponding version spellings. Accept only the same known variant,
 // never a related Pro, non-reasoning, generic family or different model.
 const responseAliases=Object.freeze({
+ "grok-4-3":["grok-4.3"],
+ "gemini-2-5-flash-lite":["gemini-2.5-flash-lite"],
  "gpt-5-6-sol":["gpt-5.6-sol"],
  "gpt-5-6-luna":["gpt-5.6-luna"],
  "gpt-5-6-terra":["gpt-5.6-terra"],
@@ -57,7 +61,7 @@ const responseAliases=Object.freeze({
 export function correctedModelMatches(reported,route,family){
  const aliases=responseAliases[route];
  if(!aliases)return false;
- const expectedFamily=route.startsWith("gpt-")?"openai":"grok";
+ const expectedFamily=route.startsWith("gpt-")?"openai":route.startsWith("gemini-")?"gemini":"grok";
  if(family!==undefined&&family!==expectedFamily)return false;
  return [route,...aliases].some(id=>reported===id||reported===expectedFamily+"/"+id);
 }
