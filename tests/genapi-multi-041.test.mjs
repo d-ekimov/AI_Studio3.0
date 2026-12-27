@@ -44,7 +44,8 @@ const fixture=(count=15)=>{let calls=0;const state={id:"r",userId:"u",chatId:"c"
  const store={load:async()=>state,
  claim:async(_id,_user,index)=>{if(state.status!=="ready"||state.currentIndex!==index)return null;state.status="claimed";state.attemptId="a"+index;return {...state};},
  sent:async()=>state.status==="claimed"?{...state}:null,
- finish:async(_r,_u,_a,result)=>{state.replies.push({...result,index:state.currentIndex});state.currentIndex++;state.status=state.currentIndex===state.plan.participants.length?"completed":"ready";return state;},
+ receive:async(_r,_u,_a,result)=>{state.receipt=result;return state;},
+ finish:async(_r,_u,_a)=>{state.replies.push({...state.receipt,index:state.currentIndex});state.receipt=null;state.currentIndex++;state.status=state.currentIndex===state.plan.participants.length?"completed":"ready";return state;},
  fail:async(_r,_u,_a,ambiguous,details)=>{state.status=ambiguous?"settlement_unknown":"stopped";state.reason=details.reason;return state;}
  };
  return {state,store,getCalls:()=>calls,reply:async({modelId})=>{calls++;return {ok:true,modelId,text:"synthetic "+modelId};}};

@@ -42,14 +42,16 @@ jobs:
         with:
           persist-credentials: false
       - name: Prepare disposable roles
-        run: psql -v ON_ERROR_STOP=1 -c "create role anon; create role authenticated; create role service_role bypassrls; create schema auth; create table auth.users(id uuid primary key); insert into auth.users values ('00000000-0000-0000-0000-000000000001'),('00000000-0000-0000-0000-000000000011');"
+        run: psql -v ON_ERROR_STOP=1 -c "create role anon; create role authenticated; create role service_role bypassrls; create schema auth; create table auth.users(id uuid primary key); insert into auth.users values ('00000000-0000-0000-0000-000000000001'),('00000000-0000-0000-0000-000000000011'),('00000000-0000-0000-0000-000000000021');"
       - name: Apply exact baseline in isolated database
         run: |
           for f in supabase/migrations/20261227000[1-8]_multi_*.sql; do psql -v ON_ERROR_STOP=1 -f "$f"; done
           psql -v ON_ERROR_STOP=1 -f tests/multi-owner-smoke.sql
+          psql -v ON_ERROR_STOP=1 -f tests/multi-041-legacy-seed.sql
       - name: Apply proposed 0.4.1 schema (no production access)
         run: psql -v ON_ERROR_STOP=1 -f supabase/drafts/041_multi_stabilization.sql
       - name: Verify database permissions and transitions
         run: |
           psql -v ON_ERROR_STOP=1 -c "do \$\$ begin if exists(select 1 from pg_proc p where p.proname like 'multi_041_%' and (has_function_privilege('authenticated',p.oid,'execute') or has_function_privilege('anon',p.oid,'execute'))) then raise exception 'unexpected public execution';end if; if has_table_privilege('authenticated','public.multi_041_attempts','select') then raise exception 'attempt exposure';end if;end \$\$;"
           psql -v ON_ERROR_STOP=1 -f tests/multi-041-smoke.sql
+          psql -v ON_ERROR_STOP=1 -f tests/multi-041-legacy-check.sql

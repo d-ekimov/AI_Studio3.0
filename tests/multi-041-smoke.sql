@@ -20,7 +20,10 @@ begin
  if exists(select 1 from public.multi_041_step(r,u,'claim',null,'{"index":0}')) then raise exception 'duplicate claim';end if;
  select * into x from public.multi_041_step(r,u,'sent',attempt);
  if x.steps->0->>'status'<>'sent' then raise exception 'dispatch missing';end if;
- select * into x from public.multi_041_step(r,u,'finish',attempt,'{"modelId":"first","text":"first reply","usage":{"total_tokens":12},"providerRef":"trace-test"}');
+ select * into x from public.multi_041_step(r,u,'receive',attempt,'{"modelId":"first","text":"first reply","usage":{"total_tokens":12},"providerRef":"trace-test"}');
+ if x.steps->0->>'status'<>'received' then raise exception 'receipt missing';end if;
+ -- A status read safely finishes a persisted receipt after client/server interruption.
+ select * into x from public.multi_041_step(r,u,'status');
  if x.status<>'ready' or x.step_cursor<>1 or x.replies->0->>'index'<>'0' then raise exception 'finish first';end if;
  if exists(select 1 from public.multi_041_step(r,u,'claim',null,'{"index":0}')) then raise exception 'stale advance';end if;
  select * into x from public.multi_041_step(r,u,'claim',null,'{"index":1}');
@@ -47,7 +50,8 @@ begin
  perform public.multi_041_step(r,u,'sent',attempt);
  select * into x from public.multi_041_step(r,u,'stop');
  if x.status<>'claimed' or not x.stop_requested then raise exception 'inflight stop';end if;
- select * into x from public.multi_041_step(r,u,'finish',attempt,'{"modelId":"third","text":"third reply"}');
+ perform public.multi_041_step(r,u,'receive',attempt,'{"modelId":"third","text":"third reply"}');
+ select * into x from public.multi_041_step(r,u,'finish',attempt);
  if x.status<>'completed' or x.replies->1->>'index'<>'2' then raise exception 'final reply';end if;
  if not exists(select 1 from public.multi_041_attempts where round_id=r and status='unknown' and provider_ref='upstream-test') then raise exception 'unknown receipt not retained';end if;
  if not exists(select 1 from public.multi_041_restore(u,c,b,null,21) where speaker='First' and avatar='star' and round_id=r) then raise exception 'author snapshot missing';end if;
@@ -70,10 +74,17 @@ begin
  -- Isolated owner's pending chat: multi-delete all must fail atomically, never remove foreign.
  perform public.multi_041_create(u2,c2,b2,r2,p);
  select * into x from public.multi_041_step(r2,u2,'claim',null,'{"index":0}');
- select * into x from public.multi_041_step(r2,u2,'failed',x.attempt_id,'{"reason":"context_preparation_failed"}');
- if x.status<>'stopped' or x.steps->0->>'status'<>'failed' then raise exception 'known error';end if;
+ update public.multi_rounds set updated_at=clock_timestamp()-interval '10 minutes' where id=r2;
+ select * into x from public.multi_041_step(r2,u2,'status');
+ if x.status<>'stopped' or x.steps->0->>'status'<>'failed' or x.reason<>'not_dispatched' then raise exception 'stale preparing';end if;
  select * into x from public.multi_041_step(r2,u2,'retry',null,'{"index":0}');
  if x.status<>'ready' then raise exception 'retry prep';end if;
+ select * into x from public.multi_041_step(r2,u2,'claim',null,'{"index":0}');
+ perform public.multi_041_step(r2,u2,'sent',x.attempt_id);
+ update public.multi_rounds set updated_at=clock_timestamp()-interval '10 minutes' where id=r2;
+ select * into x from public.multi_041_step(r2,u2,'status');
+ if x.status<>'settlement_unknown' or x.steps->0->>'status'<>'unknown' then raise exception 'stale sent';end if;
+ if exists(select 1 from public.multi_041_step(r2,u2,'retry',null,'{"index":0}')) then raise exception 'stale sent retry';end if;
  begin perform public.multi_041_delete(u2,null);raise exception 'unexpected delete all';
  exception when others then if sqlerrm<>'round_pending' then raise;end if;end;
  if public.multi_041_delete(u,null)<>1 then raise exception 'delete all';end if;

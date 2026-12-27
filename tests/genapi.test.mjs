@@ -91,7 +91,8 @@ test("redacts upstream errors and never automatically retries paid requests", as
   for (const status of [400, 401, 402, 429, 500]) {
     const f = fixture({ provider: () => response({ error: "fake-provider-secret-only-for-tests" }, status) });
     const result = await f.request(chat);
-    assert.equal(result.status, status === 429 ? 429 : 502);
+    assert.equal(result.status, [402,429].includes(status) ? status : 502);
+    if(status===402) assert.equal(result.body.code,"provider_balance");
     assert.ok(!JSON.stringify(result.body).includes(f.values.GENAPI_API_KEY));
     assert.equal(f.calls.length, 2);
   }

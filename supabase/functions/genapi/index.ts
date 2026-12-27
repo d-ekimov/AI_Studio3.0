@@ -145,8 +145,8 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       const bodyBytes=encoder.encode(raw).length;
       if (bodyBytes > 1600000) throw new GatewayError(413, "Слишком большой запрос.");
       let body;
-      try { body = JSON.parse(raw); } catch { throw new GatewayError(400, "Некорректный JSON."); }
-      if (!body || typeof body !== "object" || Array.isArray(body)) throw new GatewayError(400, "Некорректный запрос.");
+      try { body = JSON.parse(raw); } catch { throw new GatewayError(bodyBytes>128000?413:400, "Некорректный JSON."); }
+      if (!body || typeof body !== "object" || Array.isArray(body)) throw new GatewayError(bodyBytes>128000?413:400, "Некорректный запрос.");
       if(bodyBytes>128000&&body.action!=="multi-create")throw new GatewayError(413,"Слишком большой запрос.");
       const apiKey = env("GENAPI_API_KEY");
       if (!apiKey) throw new GatewayError(503, "В Secrets Supabase отсутствует GENAPI_API_KEY.");

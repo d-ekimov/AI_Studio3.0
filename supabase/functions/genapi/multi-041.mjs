@@ -39,7 +39,8 @@ export function createOwnerRuntime041(client,env) {
   load:(id,u)=>transition(id,u,"status"),
   claim:async(id,u,index)=>transition(id,u,"claim",{index}),
   sent:(id,u,attempt)=>transition(id,u,"sent",{},attempt),
-  finish:(id,u,attempt,result)=>transition(id,u,"finish",result,attempt),
+  receive:(id,u,attempt,result)=>transition(id,u,"receive",result,attempt),
+  finish:(id,u,attempt)=>transition(id,u,"finish",{},attempt),
   fail:(id,u,attempt,unknown,details)=>transition(id,u,unknown?"unknown":"failed",details,attempt)
  };
  return {
@@ -172,5 +173,7 @@ export async function advanceRound041({store,roundId,userId,expectedIndex,reply,
  // transition to outcome unknown for manual investigation.
  const {ok,...stored}=response;
  stored.contextTruncated=messages.some(m=>m.content.includes('"truncated":true'));
- return await store.finish(roundId,userId,attempt,stored)??await store.load(roundId,userId);
+ const received=await store.receive(roundId,userId,attempt,stored);
+ if(!received)return await store.load(roundId,userId);
+ return await store.finish(roundId,userId,attempt)??await store.load(roundId,userId);
 }

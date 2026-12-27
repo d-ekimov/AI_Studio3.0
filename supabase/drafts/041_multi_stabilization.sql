@@ -12,8 +12,8 @@ alter table public.multi_memory_messages add column if not exists avatar text;
 create table if not exists public.multi_041_attempts(
  id uuid primary key,round_id uuid not null references public.multi_rounds(id) on delete cascade,
  step_index integer not null check(step_index between 0 and 14),model_id text not null,
- status text not null check(status in ('preparing','sent','completed','failed','unknown','stopped','skipped')),
- reason text,provider_ref text,http_status integer, reported_model text,
+ status text not null check(status in ('preparing','sent','received','completed','failed','unknown','stopped','skipped')),
+ reason text,provider_ref text,http_status integer, reported_model text, response jsonb,
  started_at timestamptz not null default clock_timestamp(),sent_at timestamptz,finished_at timestamptz
 );
 alter table public.multi_041_attempts enable row level security;
@@ -91,6 +91,7 @@ begin
   raise exception 'round_conflict';
  end if;
  if exists(select 1 from public.multi_rounds where branch_id=p_branch and status in ('ready','claimed','settlement_unknown')) then raise exception 'round_pending';end if;
+ at_time:=clock_timestamp();
  n:=case p_plan->>'historyMode' when 'economy' then 100 when 'extended' then 500 else 200 end;
  -- Bounded snapshot; original data is never truncated in history.
  select coalesce(jsonb_agg(jsonb_build_object('id',id,'role',role,'modelId',participant_id,'text',visible_text,'truncated',truncated) order by sequence_no),'[]'::jsonb) into prior
@@ -104,7 +105,7 @@ begin
  -- Only explicit remember requests, copied exactly from user message. No fabricated facts
  -- and no paid extraction. The record is scoped to the chat and linked to its source.
  if p_plan->>'sharePreviousRounds'<>'false' and p_plan->>'prompt' ~* '^(remember|запомни)([ :]|$)' then
-  explicit_memory:=left(p_plan->>'prompt',2000);
+  explicit_memory:=p_plan->>'prompt';
   select id into mem from public.multi_memory_records where user_id=p_user and chat_id=p_chat and branch_id=p_branch and visibility='shared' and active and content=explicit_memory limit 1;
   if mem is null then insert into public.multi_memory_records(branch_id,chat_id,user_id,visibility,content,pinned) values(p_branch,p_chat,p_user,'shared',explicit_memory,true) returning id into mem;end if;
   insert into public.multi_memory_sources(memory_id,message_id,branch_id,chat_id,user_id) values(mem,new_message,p_branch,p_chat,p_user) on conflict do nothing;
@@ -117,13 +118,14 @@ returns setof public.multi_rounds language plpgsql set search_path='' as $$
 declare r public.multi_rounds%rowtype; i int; n int; curr jsonb; st text; next_status text; next_seq bigint; now_at timestamptz:=clock_timestamp(); a uuid; detail text; v_provider_ref text; http_code int; v_reported_model text;
 begin
  r:=public.multi_041_init(p_round,p_user); if r.id is null then return; end if;
+ now_at:=clock_timestamp();
  i:=r.step_cursor; n:=jsonb_array_length(r.plan->'participants'); curr:=r.steps->i; st:=curr->>'status'; detail:=left(coalesce(p_result->>'reason',''),80);
  v_provider_ref:=case when p_result->>'providerRef' ~ '^[A-Za-z0-9._:/-]{1,160}$' then p_result->>'providerRef' end;
  v_reported_model:=case when p_result->>'reportedModel' ~ '^[A-Za-z0-9._:/-]{1,160}$' then p_result->>'reportedModel' end;
  http_code:=case when p_result->>'httpStatus' ~ '^[1-5][0-9]{2}$' then (p_result->>'httpStatus')::int end;
  -- A stale preparing claim had no dispatch. A stale sent claim is ambiguous.
  -- The claim cannot later send once its attempt has been invalidated.
- if r.status='claimed' and r.updated_at<now_at-interval '4 minutes' then
+ if r.status='claimed' and st<>'received' and r.updated_at<now_at-interval '4 minutes' then
   if st='preparing' then
    detail:='not_dispatched'; next_status:='failed'; r.status:='stopped';
   else
@@ -136,7 +138,14 @@ begin
   update public.multi_rounds set status=r.status,reason=r.reason,steps=r.steps,attempt_id=r.attempt_id,updated_at=now_at where id=r.id;
   curr:=r.steps->i;st:=curr->>'status';
  end if;
- if p_action='status' then return next r; return; end if;
+ if p_action='status' then
+  -- Replay only local persistence from the durable received payload, never the provider.
+  if r.status='claimed' and st='received' then
+   return query select * from public.multi_041_step(p_round,p_user,'finish',r.attempt_id,'{}'::jsonb);
+   return;
+  end if;
+  return next r; return;
+ end if;
  if p_action in ('claim','resume','retry','skip','reconcile') and p_result ? 'index' and (p_result->>'index')::integer is distinct from i then return;end if;
  -- Continue/retry only the latest round of a branch; never interleave histories.
  if p_action in ('claim','resume','retry','skip','reconcile') and exists(
@@ -154,10 +163,17 @@ begin
   update public.multi_041_attempts set status='sent',sent_at=now_at where id=p_attempt and status='preparing';
   if not found then return; end if;
   r.steps:=jsonb_set(r.steps,array[i::text],curr||jsonb_build_object('status','sent','sentAt',now_at));
- elsif p_action='finish' then
+ elsif p_action='receive' then
   if r.status<>'claimed' or r.attempt_id is distinct from p_attempt or st<>'sent' or i>=n
-   or p_result->>'modelId' is distinct from curr->>'modelId' or coalesce(length(p_result->>'text'),0) not between 1 and 100000 then return; end if;
-  update public.multi_041_attempts set status='completed',provider_ref=v_provider_ref,http_status=http_code,reported_model=v_reported_model,finished_at=now_at where id=p_attempt;
+   or p_result->>'modelId' is distinct from curr->>'modelId' or coalesce(length(p_result->>'text'),0) not between 1 and 100000 then return;end if;
+  update public.multi_041_attempts set status='received',provider_ref=v_provider_ref,http_status=http_code,reported_model=v_reported_model,response=p_result where id=p_attempt and status='sent';
+  if not found then return;end if;
+  r.steps:=jsonb_set(r.steps,array[i::text],curr||jsonb_build_object('status','received','receivedAt',now_at,'providerRef',v_provider_ref,'reportedModel',v_reported_model));
+ elsif p_action='finish' then
+  if r.status<>'claimed' or r.attempt_id is distinct from p_attempt or st<>'received' or i>=n then return;end if;
+  select response,provider_ref into p_result,v_provider_ref from public.multi_041_attempts where id=p_attempt and status='received';
+  if not found or p_result->>'modelId' is distinct from curr->>'modelId' or coalesce(length(p_result->>'text'),0) not between 1 and 100000 then return;end if;
+  update public.multi_041_attempts set status='completed',finished_at=now_at,response=null where id=p_attempt and status='received';
   r.replies:=r.replies||jsonb_build_array((p_result-'reason'-'httpStatus')||jsonb_build_object('index',i));
   select coalesce(max(sequence_no),-1)+1 into next_seq from public.multi_memory_messages where branch_id=r.branch_id and user_id=p_user;
   insert into public.multi_memory_messages(branch_id,chat_id,user_id,sequence_no,role,participant_id,content,round_id,speaker,avatar)
