@@ -12,4 +12,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/genapi-multi-context.test.mjs tests/genapi-multi-memory.test.mjs tests/genapi-multi-plan.test.mjs tests/genapi-text-catalog.test.mjs
+      - run: node --test tests/genapi-multi-runner.test.mjs tests/genapi-multi-context.test.mjs tests/genapi-multi-memory.test.mjs tests/genapi-multi-plan.test.mjs tests/genapi-text-catalog.test.mjs
