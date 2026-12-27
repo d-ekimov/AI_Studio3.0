@@ -16,7 +16,7 @@ function fixture(options = {}) {
     return options.provider ? options.provider(url, init) : response({ choices: [{ message: { content: "Реальный ответ" } }] });
   };
   const clock = { value: 100000 };
-  const handler = createHandler({ env: name => values[name], fetcher, now: () => clock.value });
+  const handler = createHandler({ env: name => values[name], fetcher, now: () => clock.value,mediaTaskStore:options.mediaTaskStore??null });
   const request = async (body, { auth = token("aal1"), requestOrigin = origin, method = "POST" } = {}) => {
     const headers = { "Content-Type": "application/json" };
     if (auth) headers.Authorization = `Bearer ${auth}`;
@@ -190,4 +190,18 @@ test("browser client bounds context and surfaces gateway errors", async () => {
   const poll=await f.request({action:"status",ticket:old.body.ticket});
   assert.equal(poll.status,200);assert.equal(poll.body.status,"success");
   assert.equal(f.calls.filter(c=>!c.url.endsWith("/auth/v1/user")).length,before+1);
+});
+
+test("registered media scope allows only exact media actions, without extending other GenAPI or MFA rights",async()=>{
+ const registered={id:"00000000-0000-4000-8000-000000000002",aud:"authenticated",is_anonymous:false,email_confirmed_at:"2026-01-01T01:00:00Z",factors:[]};
+ const env={GENAPI_MEDIA_TASKS_ENABLED:"true",GENAPI_MEDIA_TASKS_ALL_REGISTERED:"true",GENAPI_MEDIA_TASKS_OWNER_IDS:"00000000-0000-4000-8000-000000000001",GENAPI_MEDIA_TASKS_MODELS:"recraft-v4-1,gen-tts,gemini-omni-flash-1-2",GENAPI_MEDIA_TASKS_MAX_ESTIMATE_RUB:"250",GENAPI_MEDIA_TASKS_IMAGE_INPUT:"true"};
+ const mediaTaskStore={budgetSnapshot:async()=>({revision:0,observed_at:"2026-01-01T00:00:00Z"}),claimReserved:async()=>{throw Error("not called");},validateReserved:async()=>false};
+ const f=fixture({user:registered,env,mediaTaskStore});
+ const cat=await f.request({action:"media-task-catalog"});assert.equal(cat.status,200);assert.equal(cat.body.enabled,true);assert.equal(cat.body.maxEstimateRub,250);
+ for(const body of [chat,{action:"catalog"},{action:"health"},{action:"multi-capabilities"},{action:"media",model:"image",prompt:"synthetic"},{action:"media-task-unknown"}])assert.equal((await f.request(body)).status,403);
+ assert.ok(f.calls.every(c=>c.url.endsWith("/auth/v1/user")));
+ for(const user of [{...registered,email_confirmed_at:null},{...registered,is_anonymous:true},{...registered,factors:[{status:"verified"}]}]){
+   const rejected=fixture({user,env,mediaTaskStore});assert.equal((await rejected.request({action:"media-task-catalog"})).status,403);assert.ok(rejected.calls.every(c=>c.url.endsWith("/auth/v1/user")));
+ }
+ const old=fixture({user:registered,env:{...env,GENAPI_MEDIA_TASKS_ALL_REGISTERED:"false"},mediaTaskStore});assert.equal((await old.request({action:"media-task-catalog"})).status,403);
 });

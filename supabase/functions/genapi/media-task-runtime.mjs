@@ -13,8 +13,8 @@ const VIDEO_RATES={"360p":7,"720p":20,"1080p":31,"4k":61};
 const plain=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 const allFields=(obj,keys)=>plain(obj)&&Object.keys(obj).every(k=>keys.includes(k));
 function text(v,n){if(typeof v!=="string"||!v.trim()||v.length>n||v.includes("\0"))bad(400,"Некорректный текст.");return v.trim();}
-function ownerPolicy(env,userId){
- const owner=uuid.test(userId)&&allowed(env("GENAPI_MEDIA_TASKS_OWNER_IDS")).includes(userId);
+function ownerPolicy(env,userId,registered=false){
+ const owner=uuid.test(userId)&&(allowed(env("GENAPI_MEDIA_TASKS_OWNER_IDS")).includes(userId)||(registered===true&&env("GENAPI_MEDIA_TASKS_ALL_REGISTERED")==="true"));
  const max=Number(env("GENAPI_MEDIA_TASKS_MAX_ESTIMATE_RUB")||0);
  const enabled=owner&&env("GENAPI_MEDIA_TASKS_ENABLED")==="true"&&Number.isFinite(max)&&max>0&&max<=1000;
  const allowedModels=allowed(env("GENAPI_MEDIA_TASKS_MODELS"));
@@ -31,8 +31,8 @@ function ownerPolicy(env,userId){
  const policy={enabled,videoEnabled,voiceCatalog:voices,publicAssetHosts:[]};
  return {enabled,imageEnabled,videoEnabled,genTtsEnabled:enabled&&allowedModels.includes(GEN_TTS),policy,max,imageToVideo:videoEnabled&&env("GENAPI_MEDIA_TASKS_IMAGE_INPUT")==="true"};
 }
-export function mediaTaskCatalog(env,userId,store){
- const p=ownerPolicy(env,userId);
+export function mediaTaskCatalog(env,userId,store,registered=false){
+ const p=ownerPolicy(env,userId,registered);
  const enabled=p.enabled&&!!store;
  const v2=mediaV2Catalog({...p.policy,enabled});
  return {...v2,enabled,taskVersion:1,quoteRequired:true,maxEstimateRub:enabled?p.max:null,image:{model:"recraft-v4-1",available:enabled&&p.imageEnabled,variant:"flash",width:1024,height:1024,outputCount:1,providerRub:1.75},
@@ -53,8 +53,8 @@ function inputImage(data){
  if(!(match[1]==="png"&&png||match[1]==="jpeg"&&jpg||match[1]==="webp"&&webp))bad(400,"Формат файла не соответствует содержимому.");
  return data;
 }
-async function prepare(body,env,userId){
- const policy=ownerPolicy(env,userId);
+async function prepare(body,env,userId,registered=false){
+ const policy=ownerPolicy(env,userId,registered);
  if(!policy.enabled)bad(403,"Медиа-генерации не включены для этого аккаунта.");
  if(!plain(body))bad(400,"Некорректный запрос.");
  let input,providerRub,kind=body.model;
@@ -132,16 +132,36 @@ export function createMediaTaskStore(client){
     const row=await read(client.rpc("media_task_claim",{p_user:owner,p_id:id,p_kind:request.kind,p_model:request.input.slug,p_mode:request.input.mode,p_prompt:request.prompt,p_fingerprint:digest}));
     return Array.isArray(row)&&row.length===1&&row[0].claimed===true;
    },
+   async budgetSnapshot(){
+    const rows=await read(client.rpc("media_budget_snapshot_v2",{}));
+    if(!Array.isArray(rows)||rows.length!==1||!Number.isSafeInteger(rows[0].revision)||typeof rows[0].observed_at!=="string"||!Number.isFinite(Date.parse(rows[0].observed_at)))bad(503,"Не удалось подтвердить состояние общего баланса.");
+    return rows[0];
+   },
+   async claimReserved(owner,id,request,digest,balance,snapshot){
+    const rows=await read(client.rpc("media_task_claim_reserved_v2",{p_user:owner,p_id:id,p_kind:request.kind,p_model:request.input.slug,p_mode:request.input.mode,p_prompt:request.prompt,p_fingerprint:digest,p_estimate:request.providerRub,p_balance:balance,p_revision:snapshot.revision,p_observed_at:snapshot.observed_at}));
+    if(!Array.isArray(rows)||rows.length!==1||typeof rows[0].claimed!=="boolean")bad(503,"Не удалось подтвердить резерв общего баланса.");
+    return rows[0];
+   },
+   async validateReserved(owner,id,balance){
+    return (await read(client.rpc("media_task_validate_reserved_v2",{p_user:owner,p_id:id,p_balance:balance})))===true;
+   },
    async update(owner,id,patch,expectedStatuses){
     return read(client.from("media_generation_tasks").update(patch).eq("user_id",owner).eq("id",id).eq("archived",false).in("status",expectedStatuses).select("*").maybeSingle());
    },
    async archive(owner,id,reviewed){return read(client.rpc("media_task_archive",{p_user:owner,p_id:id,p_reviewed:reviewed}));}
  };
 }
-export async function mediaTaskAction({body,userId,env,store,provider,secret,now=Date.now}){
+export async function mediaTaskAction({body,userId,registered=false,env,store,provider,secret,now=Date.now}){
  const action=body.action;
- if(action==="media-task-catalog")return mediaTaskCatalog(env,userId,store);
- if(!store||!ownerPolicy(env,userId).enabled)bad(403,"Медиа-задачи пока недоступны.");
+ const reservation=typeof store?.budgetSnapshot==="function"&&typeof store?.claimReserved==="function"&&typeof store?.validateReserved==="function";
+ if(action==="media-task-catalog"){
+   if(env("GENAPI_MEDIA_TASKS_ALL_REGISTERED")==="true"){
+     try{if(!reservation)throw Error("budget_guard");await store.budgetSnapshot();}
+     catch{return mediaTaskCatalog(k=>k==="GENAPI_MEDIA_TASKS_ENABLED"?"false":env(k),userId,store,registered);}
+   }
+   return mediaTaskCatalog(env,userId,store,registered);
+ }
+ if(!store||!ownerPolicy(env,userId,registered).enabled)bad(403,"Медиа-задачи пока недоступны.");
  if(action==="media-task-list"){
    if(!allFields(body,["action","before"])||body.before!==undefined&&(typeof body.before!=="string"||!Number.isFinite(Date.parse(body.before))))bad(400,"Некорректная страница.");
    const rows=await store.list(userId,body.before);
@@ -181,7 +201,7 @@ export async function mediaTaskAction({body,userId,env,store,provider,secret,now
  }
  if(!["media-task-quote","media-task-create"].includes(action))bad(400,"Неизвестное действие.");
  if(!allFields(body,action==="media-task-quote"?["action","id","input"]:["action","id","input","quoteTicket"]))bad(400,"Некорректный запрос.");
- const input=await prepare(body.input,env,userId);
+ const input=await prepare(body.input,env,userId,registered);
  const digest=await fingerprint(input);
  if(existing){
    if(existing.fingerprint!==digest||existing.archived)bad(409,"Идентификатор уже использован.");
@@ -190,14 +210,32 @@ export async function mediaTaskAction({body,userId,env,store,provider,secret,now
  }
  if(action==="media-task-quote")return quote(secret,userId,body.id,input,now);
  await verify(secret,userId,body.id,input,body.quoteTicket,now);
+ if(env("GENAPI_MEDIA_TASKS_ALL_REGISTERED")==="true"&&!reservation)bad(503,"Защита общего баланса недоступна.");
+ // A server-side revision token precedes the fresh balance read. Concurrent
+ // claims invalidate stale observations; the database sums all unresolved reserves.
+ const snapshot=reservation?await store.budgetSnapshot():null;
  const balance=await provider("user",undefined);
- // Read provider balance only; do not retain PII or expose it as a RAVDIC wallet.
  if(typeof balance.balance!=="number"||!Number.isFinite(balance.balance)||balance.balance<input.providerRub*2)bad(402,"Недостаточно подтверждённого баланса GenAPI.");
- const claimed=await store.claim(userId,body.id,input,digest);
- if(!claimed){
+ const decision=reservation?await store.claimReserved(userId,body.id,input,digest,balance.balance,snapshot):{claimed:await store.claim(userId,body.id,input,digest)};
+ if(!decision.claimed){
    const current=await store.get(userId,body.id);
    if(current&&current.fingerprint===digest&&!current.archived)return {job:safeRow(current,now)};
+   if(["insufficient_balance","balance_unverified"].includes(decision.reason))bad(402,"Недостаточно свободного подтверждённого баланса GenAPI с учётом других задач.");
+   if(decision.reason==="balance_stale")bad(409,"Баланс изменился. Проверь оценку повторно; генерация не запускалась.");
    bad(409,"Есть другая незавершённая задача или конфликт.");
+ }
+ // The claimed row exists, but a second fresh balance check immediately
+ // precedes any paid POST. Failure here is proven unsent, so no provider retry.
+ if(reservation){
+   let allowed=false;
+   try{
+     const fresh=await provider("user",undefined);
+     if(typeof fresh.balance==="number"&&Number.isFinite(fresh.balance)&&fresh.balance>=input.providerRub*2)allowed=await store.validateReserved(userId,body.id,fresh.balance);
+   }catch{}
+   if(!allowed){
+     await store.update(userId,body.id,{status:"error",reported_cost:"0"},["dispatching"]);
+     bad(402,"Недостаточно свободного подтверждённого баланса GenAPI. Генерация не запускалась.");
+   }
  }
  let providerResult;
  try{

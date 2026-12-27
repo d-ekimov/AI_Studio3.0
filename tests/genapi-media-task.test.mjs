@@ -18,7 +18,7 @@ function fixture(){
  let fail=false;let mismatch=false;let balance=1000;
  const provider=async(path,payload)=>{calls.push({path,payload});if(path==="user")return {balance,private:"not returned"};if(path.startsWith("networks/")){if(fail)throw Error("synthetic transport failure");return {request_id:123};}
  return {id:mismatch?999:123,status:"success",result:["https://gen-api.storage.yandexcloud.net/output/example.png","https://unverified.test/no.png"],cost:"1.75"};};
- const call=(body,userId=owner)=>mediaTaskAction({body,userId,env,store,provider,secret:"synthetic-secret",now:()=>Date.parse("2026-01-01T00:01:00Z")});
+ const call=(body,userId=owner,registered=false)=>mediaTaskAction({body,userId,registered,env,store,provider,secret:"synthetic-secret",now:()=>Date.parse("2026-01-01T00:01:00Z")});
  return {call,env,store,calls,values,setFail:()=>fail=true,setMismatch:()=>mismatch=true,setBalance:v=>balance=v};
 }
 test("owner catalog independently confirms only real routes; legacy voices disabled",()=>{
@@ -96,4 +96,48 @@ test("owner-only maximum quote is advertised and enforced without a paid request
  await assert.rejects(f.call({action:"media-task-quote",id,input:video}));assert.equal(f.calls.length,0);
  const quote=await f.call({action:"media-task-quote",id,input:{...video,duration:4}});
  assert.equal(quote.estimate.providerRub,244);assert.equal(f.calls.length,0);
+});
+
+const videoInput={action:"media-v2",model:"video",mode:"text",prompt:"Synthetic",duration:3,resolution:"360p",aspectRatio:"16:9"};
+function reservationFixture(){
+ const f=fixture();f.values.GENAPI_MEDIA_TASKS_ALL_REGISTERED="true";let stale=false,denied=false,drop=false,validated=true;let seq=0;
+ const previous=f.store.claim;f.store.budgetSnapshot=async()=>({revision:seq,observed_at:"2026-01-01T00:01:00Z"});
+ f.store.claimReserved=async(u,i,q,d,b,s)=>{assert.equal(q.providerRub,21);assert.ok(b>=42);assert.equal(s.revision,seq);if(stale)return {claimed:false,reason:"balance_stale"};if(denied)return {claimed:false,reason:"insufficient_balance"};const claimed=await previous(u,i,q,d);if(claimed)seq++;if(drop)f.setBalance(20);return {claimed,reason:claimed?"claimed":"task_conflict"};};
+ f.store.validateReserved=async(u,i,b)=>{assert.ok(b>=42);return validated;};
+ return {...f,setStale:()=>stale=true,setDenied:()=>denied=true,setDrop:()=>drop=true,setValidationFailure:()=>validated=false};
+}
+test("all registered media is fail-closed without a balance reservation store, nonregistered remains blocked",async()=>{
+ const f=fixture();f.values.GENAPI_MEDIA_TASKS_ALL_REGISTERED="true";
+ assert.equal((await f.call({action:"media-task-catalog"},other,true)).enabled,false);
+ const q=await f.call({action:"media-task-quote",id,input:videoInput},other,true);
+ await assert.rejects(f.call({action:"media-task-create",id,input:videoInput,quoteTicket:q.quoteTicket},other,true),e=>e.status===503);
+ await assert.rejects(f.call({action:"media-task-quote",id,input:videoInput},other,false));
+ assert.equal(f.calls.length,0);
+});
+test("insufficient video balance, stale shared balance or competing reservation never dispatch",async()=>{
+ for(const setup of [f=>f.setBalance(41.99),f=>f.setStale(),f=>f.setDenied()]){
+  const f=reservationFixture();setup(f);
+  assert.equal((await f.call({action:"media-task-catalog"},other,true)).enabled,true);
+  assert.equal((await f.call({action:"media-task-catalog"},other,false)).enabled,false);
+  const q=await f.call({action:"media-task-quote",id,input:videoInput},other,true);
+  await assert.rejects(f.call({action:"media-task-create",id,input:videoInput,quoteTicket:q.quoteTicket},other,true));
+  assert.equal(f.calls.filter(x=>x.path.startsWith("networks/")).length,0);
+ }
+});
+test("second fresh balance check catches a drop or invalid reserve after claim, no media POST or repeat",async()=>{
+ for(const setup of [f=>f.setDrop(),f=>f.setValidationFailure()]){
+  const f=reservationFixture();setup(f);
+  const q=await f.call({action:"media-task-quote",id,input:videoInput},other,true);
+  const submit={action:"media-task-create",id,input:videoInput,quoteTicket:q.quoteTicket};
+  await assert.rejects(f.call(submit,other,true),e=>e.status===402);
+  const r=await f.call(submit,other,true);assert.equal(r.job.status,"error");assert.equal(r.job.reportedCost,"0");
+  assert.equal(f.calls.filter(x=>x.path.startsWith("networks/")).length,0);
+ }
+});
+test("a verified registered user with a fresh shared reserve receives exactly one receipt",async()=>{
+ const f=reservationFixture();const q=await f.call({action:"media-task-quote",id,input:videoInput},other,true);
+ const submit={action:"media-task-create",id,input:videoInput,quoteTicket:q.quoteTicket};
+ const a=await f.call(submit,other,true),b=await f.call(submit,other,true);
+ assert.equal(a.job.requestId,"123");assert.equal(b.job.requestId,"123");assert.equal(f.calls.filter(x=>x.path.startsWith("networks/")).length,1);
+ await assert.rejects(f.call({action:"media-task-status",id},owner));
 });

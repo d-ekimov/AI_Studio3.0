@@ -142,7 +142,10 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       if (origin && !origins.includes(origin)) throw new GatewayError(403, "Этот адрес сайта не разрешён.");
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
       if (request.method !== "POST") throw new GatewayError(405, "Используй POST.");
-      const { user, authorization, supabaseUrl, supabaseKey } = await authenticatedUser(request, env, fetcher);
+      // Keep the existing text/research/Multi allowlist unchanged. Registered
+      // accounts may be verified for the exact media-task route only after opt-in.
+      const mediaRegistered=env("GENAPI_MEDIA_TASKS_ENABLED")==="true"&&env("GENAPI_MEDIA_TASKS_ALL_REGISTERED")==="true";
+      const { user, authorization, supabaseUrl, supabaseKey, allowlisted } = await authenticatedUser(request, env, fetcher,{allowUnlisted:mediaRegistered});
       const declaredLength=Number(request.headers.get("content-length")||0);
       if(declaredLength>1600000)throw new GatewayError(413,"Слишком большой запрос.");
       const chunks=[];let total=0;
@@ -157,9 +160,14 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       if(total>128000&&!(mediaUpload&&total<=1500000)&&body?.action!=="multi-create")throw new GatewayError(413,"Слишком большой запрос.");
       if (!body || typeof body !== "object" || Array.isArray(body)) throw new GatewayError(400, "Некорректный запрос.");
       const isMediaTask=typeof body.action==="string"&&body.action.startsWith("media-task-");
+      const exactMediaAction=["media-task-catalog","media-task-list","media-task-status","media-task-archive","media-task-quote","media-task-create"].includes(body.action);
+      const registeredMedia=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(user.id)
+        &&user.is_anonymous!==true&&user.aud==="authenticated"
+        &&[user.email_confirmed_at,user.phone_confirmed_at,user.confirmed_at].some(v=>typeof v==="string"&&Number.isFinite(Date.parse(v)));
+      if(!allowlisted&&!(mediaRegistered&&exactMediaAction&&registeredMedia))throw new AuthError(403,"Доступ к GenAPI ещё не включён для этого аккаунта.");
       const apiKey = env("GENAPI_API_KEY");
       if (!apiKey) throw new GatewayError(503, "В Secrets Supabase отсутствует GENAPI_API_KEY.");
-      if(isMediaTask)return json(200,await mediaTaskAction({body,userId:user.id,env,store:mediaTaskStore,provider:(path,payload)=>provider(path,apiKey,payload),secret:apiKey,now}));
+      if(isMediaTask)return json(200,await mediaTaskAction({body,userId:user.id,registered:registeredMedia,env,store:mediaTaskStore,provider:(path,payload)=>provider(path,apiKey,payload),secret:apiKey,now}));
       if (body.action === "health") return json(200, { ready: true, models: MODELS, capabilities: CAPABILITIES });
       if (body.action === "catalog") return json(200, textCatalog(env, user.id));
       if (body.action === "multi-capabilities") {
