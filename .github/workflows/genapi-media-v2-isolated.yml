@@ -1,0 +1,20 @@
+name: GenAPI isolated media v2 regression
+on:
+  push:
+    branches:
+      - work/media-v2-preview-20261227
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test tests/genapi.test.mjs tests/genapi-text-catalog.test.mjs tests/genapi-media-v2.test.mjs tests/attachments.test.mjs tests/research.test.mjs
