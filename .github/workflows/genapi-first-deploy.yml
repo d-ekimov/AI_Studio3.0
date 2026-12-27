@@ -37,4 +37,4 @@ jobs:
             echo "Pilot flag exists; refusing initial deployment"
             exit 1
           fi
-          supabase functions deploy genapi --project-ref "$PROJECT_REF" --use-api
+          supabase functions deploy genapi --project-ref "$PROJECT_REF" --use-api --yes
