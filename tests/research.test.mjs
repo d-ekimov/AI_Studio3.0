@@ -56,7 +56,7 @@ test("an unauthenticated scheduler tick cannot create jobs or retrieve materials
 });
 test("ordinary search advances through one search and one extraction with unique receipts",async()=>{
  const job={id:jobId,user_id:userId,query:"Supabase limits",mode:"web",phase:"plan",work:{},status:"running"},sources=[],receipts=[],events=[];
- const store={async rpc(name,args){if(name==="research_begin_call"){receipts.push([args.p_step,args.p_credits]);return String(receipts.length);}if(name==="research_finish_step"){job.work=args.p_work;job.phase=args.p_phase;sources.push(...args.p_sources);events.push(args.p_message);return;}throw new Error(name);},sources:async()=>sources,job:async()=>job,patch:async(_,data)=>Object.assign(job,data),rest:async()=>{}};
+ const store={async rpc(name,args){if(name==="research_begin_call"){receipts.push([args.p_step,args.p_credits]);return String(receipts.length);}if(name==="research_finish_step"){job.work=args.p_work;job.phase=args.p_phase;sources.push(...args.p_sources);events.push(args.p_message);return;}throw new Error(name);},sources:async()=>sources,job:async()=>job,patch:async(_,data)=>Object.assign(job,data),rest:async(path,method,body)=>[{id:String(receipts.length)}]};
  const fetcher=async url=>url.endsWith("/search")?json({results:[{url:"https://supabase.com/docs",title:"Limits"}],usage:{credits:1}}):json({results:[{url:"https://supabase.com/docs",raw_content:passage}],usage:{credits:1}});
  for(let i=0;i<3;i++)await researchStep(job,{env,fetcher,store});
  assert.equal(job.phase,"ready");assert.deepEqual(receipts,[["search:0",1],["extract:0",1]]);assert.equal(sources.length,1);assert.equal(sources[0].label,"S1");assert.equal(events.length,3);
@@ -69,14 +69,14 @@ test("search timeout records an uncertain paid step without automatic provider r
 
 test("an empty extraction cannot overwrite a concurrent cancellation",async()=>{
  const job={id:jobId,mode:"web",phase:"extract",work:{urls:[{url:"https://example.org/",title:"Page"}],extractIndex:0},status:"running"},writes=[];
- const store={rpc:async()=>"receipt",sources:async()=>[],rest:async(path,method,body)=>{writes.push({path,body});},job:async()=>({...job,status:"cancelled"}),patch:async()=>{throw new Error("Must not overwrite cancellation");}};
+ const store={rpc:async()=>"receipt",sources:async()=>[],rest:async(path,method,body)=>{writes.push({path,body});return [{id:"receipt"}];},job:async()=>({...job,status:"cancelled"}),patch:async()=>{throw new Error("Must not overwrite cancellation");}};
  await researchStep(job,{env,fetcher:async()=>json({results:[],failed_results:[{url:"https://example.org/"}],usage:{credits:0}}),store});
- assert.equal(writes.length,2);assert.match(writes[1].path,/&status=eq.running$/);assert.equal(writes[1].body.status,"failed");
+ assert.equal(writes.length,3);assert.match(writes[2].path,/&status=eq.running$/);assert.equal(writes[2].body.status,"failed");
 });
 
 test("Deep Research plans separate searches, reads both batches and compares the shared evidence",async()=>{
  const job={id:jobId,user_id:userId,query:"Compare sources and contradictions",mode:"deep",phase:"plan",work:{},status:"running"};const sources=[],receipts=[];let searches=0,models=0;
- const store={async rpc(name,args){if(name==="research_begin_call"){receipts.push([args.p_step,args.p_credits]);return String(receipts.length);}if(name==="research_finish_step"){job.work=args.p_work;job.phase=args.p_phase;sources.push(...args.p_sources);if(args.p_analysis)job.analysis=args.p_analysis;return;}throw new Error(name);},sources:async()=>sources,job:async()=>job,patch:async(_,data)=>Object.assign(job,data),rest:async()=>{}};
+ const store={async rpc(name,args){if(name==="research_begin_call"){receipts.push([args.p_step,args.p_credits]);return String(receipts.length);}if(name==="research_finish_step"){job.work=args.p_work;job.phase=args.p_phase;sources.push(...args.p_sources);if(args.p_analysis)job.analysis=args.p_analysis;return;}throw new Error(name);},sources:async()=>sources,job:async()=>job,patch:async(_,data)=>Object.assign(job,data),rest:async(path,method,body)=>[{id:String(receipts.length)}]};
  const fetcher=async(url,init)=>{
   if(url.includes("proxy.gen-api.ru")){models++;return json({choices:[{message:{content:models===1?'{"queries":["primary sources","recent changes","independent comparison","contradictions"]}':"Sources S1 and S6 disagree; dates must be compared."}}]});}
   if(url.endsWith("/search")){const n=searches++;return json({results:Array.from({length:3},(_,i)=>({url:`https://source${n*3+i}.example.com/page`,title:"Source"})),usage:{credits:2}});}
@@ -92,11 +92,11 @@ test("grounded answer removes claims rejected by verification and uses only stor
   if(url.includes("research_jobs?"))return json([{id:jobId,user_id:userId,status:"ready",mode:"web",analysis:""}]);
   if(url.includes("rpc/research_answer_claim"))return json({id:"receipt",claimed:true,status:"requested"});
   if(url.includes("research_sources?"))return json([{id:"stored-source",label:"S1",url:"https://supabase.com/docs",title:"Limits",status:"extracted",content:passage}]);
-  if(url.includes("research_calls?")){receipts.push(JSON.parse(init.body));return json([]);}throw new Error(url);
+  if(url.includes("research_calls?")){receipts.push(JSON.parse(init.body));return json([{id:"receipt"}]);}throw new Error(url);
  };
  const provider=async payload=>{providerCalls++;assert.equal(payload.messages[0].role,"system");assert.equal(payload.response_format.type,"json_object");return {usage:{prompt_tokens:100,completion_tokens:50},choices:[{message:{content:providerCalls===1?JSON.stringify({sections:[{heading:"Memory",claims:[{text:"Memory limit is 256 MB.",evidence:[{source_id:"S1",quote:"maximum memory allowance of 256 MB"}]},{text:"Memory is unlimited.",evidence:[{source_id:"S1",quote:"maximum memory allowance of 256 MB"}]}]}]}):'{"supported":[true,false]}'}}]};};
  const result=await groundedChat({body:{model:"gemini",researchId:jobId,answerRequestId:userId},user:{id:userId},env,fetcher,provider,messages:[{role:"user",content:"memory?"}]});
- assert.equal(providerCalls,2);assert.match(result.content,/256 MB/);assert.ok(!result.content.includes("unlimited"));assert.equal(result.citations[0].url,"https://supabase.com/docs");assert.equal(receipts[0].status,"succeeded");
+ assert.equal(providerCalls,2);assert.match(result.content,/256 MB/);assert.ok(!result.content.includes("unlimited"));assert.equal(result.citations[0].url,"https://supabase.com/docs");assert.equal(receipts.at(-1).status,"succeeded");
 });
 
 test("a completed research answer is replayed from its receipt without another paid call",async()=>{
