@@ -5,6 +5,7 @@ import { authenticatedUser, AuthError } from "../_shared/auth.mjs";
 import { postGenapiChat } from "../_shared/genapi-transport.mjs";
 import { groundedChat } from "../_shared/grounded-chat.mjs";
 import { textCatalog, resolveTextModel, validPilotResponse } from "./text-catalog.mjs";
+import { mediaV2Catalog, mediaV2Input, MediaV2Error, DEFAULT_MEDIA_V2_POLICY, MEDIA_V2_MODELS } from "./media-v2.mjs";
 class GatewayError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -75,7 +76,7 @@ function outputUrls(data) {
   }).slice(0, 8);
 }
 
-export function createHandler({ env = name => Deno.env.get(name), fetcher = fetch, now = Date.now, attachmentTools = {} } = {}) {
+export function createHandler({ env = name => Deno.env.get(name), fetcher = fetch, now = Date.now, attachmentTools = {}, mediaV2Policy = DEFAULT_MEDIA_V2_POLICY } = {}) {
   // Best-effort local throttling, NOT a durable quota or billing system.
   const windows = new Map();
   const inFlight = new Map();
@@ -95,6 +96,35 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       return data;
     } catch { throw new GatewayError(403, "Недействительный или просроченный доступ к результату."); }
   }
+  // A separate signature domain prevents legacy status and new status from
+  // interpreting each other's tickets. Original v1 functions above are untouched.
+  const keyForMediaV2Tickets = async secret => crypto.subtle.importKey("raw", encoder.encode(`genapi-ticket-media-v2:${secret}`), { name:"HMAC", hash:"SHA-256" }, false, ["sign","verify"]);
+  async function mediaV2Ticket(secret,userId,requestId,model,mode) {
+    const payload=base64url(encoder.encode(JSON.stringify({version:2,userId,requestId:String(requestId),model,mode,expires:now()+24*60*60*1000})));
+    const signature=await crypto.subtle.sign("HMAC",await keyForMediaV2Tickets(secret),encoder.encode(payload));
+    return `${payload}.${base64url(new Uint8Array(signature))}`;
+  }
+  async function readMediaV2Ticket(secret,userId,value) {
+    try {
+      if(typeof value!=="string"||value.length>2048)throw new Error();
+      const [payload,signature,extra]=value.split(".");
+      if(!payload||!signature||extra!==undefined||!await crypto.subtle.verify("HMAC",await keyForMediaV2Tickets(secret),unbase64url(signature),encoder.encode(payload)))throw new Error();
+      const data=JSON.parse(new TextDecoder().decode(unbase64url(payload)));
+      const modes=data.model==="video"?["text","image","reference","edit","extend","upscale"]:data.model==="audio"?["turbo","standard"]:[];
+      if(data.version!==2||data.userId!==userId||!Number.isFinite(data.expires)||data.expires<=now()||!/^\d{1,32}$/.test(data.requestId)||!modes.includes(data.mode))throw new Error();
+      return data;
+    } catch {throw new GatewayError(403,"Недействительный или просроченный доступ к результату.");}
+  }
+  function mediaV2ResultUrls(result, secret) {
+    return outputUrls(result).filter(value => {
+      if(value.includes(secret)||value.length>8192)return false;
+      try {
+        const u=new URL(value);
+        return !u.port&&!u.hash&&/^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/.test(u.hostname)&&!/(^|\.)(localhost|local|internal|lan|home|test|invalid|onion|intranet|corp|private|arpa)$/.test(u.hostname)&&
+          !u.hostname.split(".").some(part=>part.startsWith("xn--"));
+      }catch{return false;}
+    });
+  }
   async function provider(path, apiKey, body) {
     const isChat = path === "chat";
     const response = isChat ? await postGenapiChat(apiKey, body, fetcher) : await fetcher(`https://api.gen-api.ru/api/v1/${path}`, {
@@ -110,7 +140,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         // Return only known parameter names, never upstream messages or submitted values.
         let validation;
         try { validation = (await response.json()).errors_validation; } catch {}
-        const known = ["callback_url", "prompt", "model", "width", "height", "enable_safey_checker", "videoUri", "promptText", "ratio", "text", "voice", "language_code", "turbo", "output_format", "messages", "attachments", "file"];
+        const known = ["callback_url", "prompt", "model", "width", "height", "enable_safey_checker", "videoUri", "promptText", "ratio", "text", "voice", "language_code", "turbo", "output_format", "messages", "attachments", "file", "image_urls", "end_image_url", "reference_video_urls", "video_url", "duration", "aspect_ratio", "resolution", "is_sync", "stability", "similarity_boost"];
         const fields = validation && typeof validation === "object" ? Object.keys(validation).filter(name => known.includes(name)) : [];
         throw new GatewayError(422, fields.length ? `GenAPI отклонил параметры: ${fields.join(", ")}. Проверь значения этих полей.` : "GenAPI отклонил параметры (HTTP 422). Проверь описание, исходный файл и настройки модели.");
       }
@@ -146,6 +176,17 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       if (!apiKey) throw new GatewayError(503, "В Secrets Supabase отсутствует GENAPI_API_KEY.");
       if (body.action === "health") return json(200, { ready: true, models: MODELS, capabilities: CAPABILITIES });
       if (body.action === "catalog") return json(200, textCatalog(env, user.id));
+      if (body.action === "media-catalog-v2") return json(200, mediaV2Catalog(mediaV2Policy));
+      if (body.action === "media-status-v2") {
+        if(Object.keys(body).some(k=>!["action","ticket"].includes(k)))throw new GatewayError(400,"Недопустимые поля запроса.");
+        const job=await readMediaV2Ticket(apiKey,user.id,body.ticket);
+        const result=await provider(`request/get/${job.requestId}`,apiKey);
+        if(String(result.id)!==job.requestId)throw new GatewayError(502,"GenAPI вернул неподтверждённый результат.");
+        const status=["processing","success","error"].includes(result.status)?result.status:result.status==="failed"?"error":"unknown";
+        const urls=status==="success"?mediaV2ResultUrls(result,apiKey):[];
+        const cost=typeof result.cost==="number"&&Number.isFinite(result.cost)&&result.cost>=0?result.cost:typeof result.cost==="string"&&/^\\d{1,12}(?:\\.\\d{1,12})?$/.test(result.cost)?result.cost:null;
+        return json(200,{version:2,requestId:job.requestId,model:job.model,modelId:MEDIA_V2_MODELS[job.model],mode:job.mode,status:status==="success"&&!urls.length?"unknown":status,urls,reportedCost:cost,billingStatus:"unreconciled"});
+      }
       if (body.action === "status") {
         const job = await readTicket(apiKey, user.id, body.ticket);
         const result = await provider(`request/get/${job.requestId}`, apiKey);
@@ -153,8 +194,8 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         if (failed) throw new GatewayError(502, "GenAPI не выполнил задачу. Проверь её статус в личном кабинете GenAPI.");
         return json(200, { requestId: job.requestId, model: job.model, status: result.status === "success" ? "success" : "processing", urls: result.status === "success" ? outputUrls(result) : [] });
       }
-      if (!["chat", "media"].includes(body.action)) throw new GatewayError(400, "Неизвестное действие.");
-      let slug, textModel, payload;
+      if (!["chat", "media", "media-v2"].includes(body.action)) throw new GatewayError(400, "Неизвестное действие.");
+      let slug, textModel, payload, mediaMode;
       if (body.action === "chat") {
         textModel = resolveTextModel(body.model, env, user.id);
         if (!textModel) throw new GatewayError(400, "Выбери текстовую модель.");
@@ -165,6 +206,8 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
           throw new GatewayError(400, "Для этой текстовой модели пока доступны только сообщения без вложений и поиска.");
         }
         payload = { model: slug, messages, max_tokens: 2048, stream: false };
+      } else if (body.action === "media-v2") {
+        ({slug,payload,mode:mediaMode}=await mediaV2Input(body,user.id,mediaV2Policy));
       } else {
         if (typeof body.model !== "string" || !["image", "video", "audio"].includes(body.model)) throw new GatewayError(400, "Неизвестная медиа-модель.");
         slug = MODELS[body.model];
@@ -198,10 +241,14 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         return json(200, { content: answer, model: slug, modelId: textModel.id });
       }
       const requestId = result.request_id ?? result.id;
+      if(body.action==="media-v2"){
+        if(result.model!==slug || !/^\\d{1,32}$/.test(String(requestId)) || (typeof requestId==="number"&&!Number.isSafeInteger(requestId)))throw new GatewayError(502,"GenAPI не подтвердил модель или ID задачи. Проверь кабинет перед повторной отправкой.");
+        return json(200,{version:2,requestId:String(requestId),ticket:await mediaV2Ticket(apiKey,user.id,requestId,body.model,mediaMode),model:body.model,modelId:slug,mode:mediaMode});
+      }
       if (!/^\d+$/.test(String(requestId))) throw new GatewayError(502, "GenAPI не вернул ID задачи. Проверь личный кабинет перед повторной отправкой.");
       return json(200, { requestId, ticket: await ticket(apiKey, user.id, requestId, body.model), model: body.model });
     } catch (error) {
-      if (error instanceof GatewayError || error instanceof AuthError) return json(error.status, { error: error.message });
+      if (error instanceof GatewayError || error instanceof AuthError || error instanceof MediaV2Error) return json(error.status, { error: error.message });
       if (["TimeoutError", "AbortError"].includes(error?.name)) return json(504, { error: "Время ожидания истекло. Задача могла быть принята GenAPI; проверь кабинет перед повтором." });
       return json(502, { error: "Не удалось выполнить запрос. Проверь подключение и кабинет GenAPI перед повтором." });
     } finally {
