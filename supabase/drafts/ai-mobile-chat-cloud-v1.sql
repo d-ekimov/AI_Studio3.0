@@ -128,36 +128,3 @@ REVOKE ALL ON FUNCTION public.ai_mobile_chat_cloud_capabilities_v1(uuid),public.
  public.ai_mobile_chat_cloud_write_v1(uuid,text,bigint,jsonb,boolean,boolean),public.ai_mobile_chat_cloud_list_v1(uuid,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.ai_mobile_chat_cloud_capabilities_v1(uuid),
  public.ai_mobile_chat_cloud_write_v1(uuid,text,bigint,jsonb,boolean,boolean),public.ai_mobile_chat_cloud_list_v1(uuid,text) TO authenticated;
- THEN
-  legacy:=replace(p_id,'cloud-','')::uuid;prefix:=p_expected_user::text||'/chat/'||legacy::text||'/';
-  -- Storage is removed through the official storage API, not by SQL. Never
-  -- delete a legacy chat if its private storage objects still exist.
-  IF EXISTS(SELECT 1 FROM public.ai_chats WHERE id=legacy AND user_id=p_expected_user) THEN
-   IF EXISTS(SELECT 1 FROM storage.objects WHERE bucket_id='chat-attachments' AND left(name,length(prefix))=prefix) THEN RETURN jsonb_build_object('status','attachments_remaining');END IF;
-   DELETE FROM public.ai_chats WHERE id=legacy AND user_id=p_expected_user;
-  END IF;
- END IF;
- IF newrev=1 THEN
-  INSERT INTO public.ai_mobile_chat_records(user_id,id,revision,deleted,payload) VALUES(p_expected_user,p_id,newrev,p_deleted,p_payload);
- ELSE
-  UPDATE public.ai_mobile_chat_records SET revision=newrev,deleted=p_deleted,payload=p_payload,updated_at=clock_timestamp() WHERE user_id=p_expected_user AND id=p_id;
- END IF;
- RETURN jsonb_build_object('status','saved','revision',newrev);
-END;$$;
-CREATE FUNCTION public.ai_mobile_chat_cloud_list_v1(p_expected_user uuid,p_after text DEFAULT NULL)
- RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
-DECLARE payload jsonb; next_id text;
-BEGIN
- IF NOT coalesce(public.ai_mobile_chat_cloud_authorized_v1(p_expected_user),false) THEN RAISE EXCEPTION 'account mismatch' USING ERRCODE='42501';END IF;
- IF p_after IS NOT NULL AND p_after !~ '^[A-Za-z0-9._:-]{1,128}$' THEN RAISE EXCEPTION 'invalid cursor' USING ERRCODE='22023';END IF;
- SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY s.id),'[]'::jsonb),max(s.id) INTO payload,next_id FROM (
-  SELECT id,revision,deleted,payload,updated_at FROM public.ai_mobile_chat_records
-  WHERE user_id=p_expected_user AND (p_after IS NULL OR id>p_after) ORDER BY id LIMIT 5
- ) s;
- IF jsonb_array_length(payload)<5 THEN next_id:=NULL;END IF;
- RETURN jsonb_build_object('rows',payload,'next_after',next_id);
-END;$$;
-REVOKE ALL ON FUNCTION public.ai_mobile_chat_cloud_capabilities_v1(uuid),public.ai_mobile_chat_payload_valid_v1(uuid,text,jsonb),
- public.ai_mobile_chat_cloud_write_v1(uuid,text,bigint,jsonb,boolean,boolean),public.ai_mobile_chat_cloud_list_v1(uuid,text) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.ai_mobile_chat_cloud_capabilities_v1(uuid),
- public.ai_mobile_chat_cloud_write_v1(uuid,text,bigint,jsonb,boolean,boolean),public.ai_mobile_chat_cloud_list_v1(uuid,text) TO authenticated;
