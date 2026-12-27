@@ -12,8 +12,8 @@ test("unauthorized, wrong body, expired fail closed",async()=>{
  assert.equal((await send(createResearchDiagnostic({env,fetcher,now:()=>Date.parse("2026-12-27T22:01:00Z")}))).status,410);assert.equal(calls,0);
 });
 test("low balance prevents any claim, Tavily or model POST",async()=>{
- let calls=0;const h=createResearchDiagnostic({env,now,fetcher:async(url)=>{calls++;assert.equal(url,"https://api.gen-api.ru/api/v1/user");return Response.json({balance:14.99});}});
- assert.equal((await send(h)).status,402);assert.equal(calls,1);
+ let reads=0,balanceReads=0;const h=createResearchDiagnostic({env,now,fetcher:async(url,init)=>{assert.equal(init.method,"GET");if(url.startsWith("https://zzjfceazpjpavnyyigek.supabase.co/rest/v1/")){reads++;return Response.json([]);}assert.equal(url,"https://api.gen-api.ru/api/v1/user");balanceReads++;return Response.json({balance:14.99});}});
+ assert.equal((await send(h)).status,402);assert.equal(reads,1);assert.equal(balanceReads,1);
 });
 test("exact web and deep flows, durable one-shot stages, budget and cited answers, no private payload",async()=>{
  const records=new Map(),paid=[],searches=[];let balance=100;
