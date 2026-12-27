@@ -34,6 +34,8 @@ test("default deployment: media v2 catalog is truthful and generation fails clos
   assert.equal(cat.body.video.model,"gemini-omni-flash-1-2");
   assert.ok(cat.body.video.modes.every(m=>!m.available));
   assert.deepEqual(cat.body.audio.voices,[]);
+  assert.deepEqual(cat.body.video.pendingResolutions,["4K"]);
+  assert.ok(!cat.body.video.resolutions.includes("4K"));
   for(const body of [textVideo,audio])assert.equal((await f.request(body)).status,403);
   assert.equal((await f.request({action:"media-catalog-v2"},false)).status,401);
   assert.equal(f.calls.length,0);
@@ -108,7 +110,7 @@ test("rejects ambiguous operations, unsupported ranges, untrusted provider field
   const base={action:"media-v2",model:"video"};
   const invalid=[
     {...textVideo,duration:2},{...textVideo,duration:16},{...textVideo,duration:"3"},{...textVideo,aspectRatio:"1:1"},
-    {...textVideo,resolution:"480p"},{...textVideo,callback_url:"https://evil.example"},{...textVideo,endpoint:"https://evil.example"},
+    {...textVideo,resolution:"480p"},{...textVideo,resolution:"4K"},{...textVideo,callback_url:"https://evil.example"},{...textVideo,endpoint:"https://evil.example"},
     {...textVideo,model:"runway-gen-4-aleph"},{...textVideo,mode:"unknown"},{...textVideo,prompt:""},
     {...base,mode:"edit",prompt:"edit",videoId:"vid",duration:5},
     {...base,mode:"extend",prompt:"extend",duration:11,videoId:"vid"},
@@ -181,4 +183,13 @@ test("reject unconfirmed model/id, never retry, sanitize error/unknown/unsafe ou
   const f=fixture({provider:()=>reply({error:"fake-secret",errors_validation:{duration:["fake-secret"],unknown:["fake-secret"]}},422)});
   const result=await f.request(textVideo);
   assert.equal(result.status,422);assert.match(result.body.error,/duration/);assert.doesNotMatch(result.body.error,/fake-secret|unknown/);assert.equal(f.calls.length,1);
+});
+
+test("status rejects mismatched upstream id or model with no content leakage",async()=>{
+  for(const raw of [{id:124,status:"success",result:["https://cdn.example.com/secret.mp4"]},{id:123,model:"runway-gen-4-aleph",status:"success",result:["https://cdn.example.com/secret.mp4"]}]){
+    const f=fixture({provider:url=>url.includes("request/get")?reply(raw):reply({request_id:123,model:"gemini-omni-flash-1-2"})});
+    const started=await f.request(textVideo);
+    const restored=await f.request({action:"media-status-v2",ticket:started.body.ticket});
+    assert.equal(restored.status,502);assert.doesNotMatch(JSON.stringify(restored.body),/secret.mp4/);assert.equal(f.calls.length,2);
+  }
 });
