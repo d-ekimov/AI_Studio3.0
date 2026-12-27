@@ -154,3 +154,15 @@ test("Gemini 2.5 Flash-Lite Multi-ИИ uses exact listed slug and cap, accepts d
  assert.equal(reply.ok,true);assert.equal(reply.modelId,scope.modelId);assert.deepEqual(calls,[{model:scope.slug,messages,max_tokens:512,stream:false}]);
  for(const model of ["gemini-2.5-flash-preview-04-17","gemini-2.5-flash-lite:thinking","gemini-3-8-flash"])assert.equal(classifyReply(new Response("{}",{status:200}),{model,choices:[{message:{content:"wrong"}}]},scope).reason,"model_mismatch");
 });
+
+test("all Grok routes use exact IDs and limits on independent Multi-ИИ calls; no fallback",async()=>{
+ const messages=[{role:"user",content:"synthetic"}];
+ for(const slug of ["grok-4","grok-4-1","grok-4-3","grok-4-7"]){
+  let calls=0;
+  const result=await callMultiProvider({modelId:slug,slug,family:"grok",messages,length:"short",transport:async(_key,payload)=>{
+   calls++;assert.deepEqual(payload,{model:slug,messages,max_tokens:512,stream:false});
+   return new Response(JSON.stringify({model:slug,choices:[{message:{content:"synthetic reply"}}]}),{status:200});
+  }});
+  assert.equal(result.ok,true,slug);assert.equal(calls,1);
+ }
+});
