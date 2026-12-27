@@ -30,7 +30,7 @@ jobs:
           SYNC_PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
-          for file in supabase/tests/sync-synthetic-schema.sql supabase/migrations/202611100002_research.sql supabase/tests/sync-before-draft.sql supabase/drafts/ai-sync-v1.sql supabase/tests/sync-v1.sql supabase/tests/sync-bound-v1.sql supabase/drafts/ai-sync-workspace-v1.sql supabase/tests/sync-workspace-v1.sql supabase/drafts/ai-mobile-chat-snapshots-v1.sql supabase/tests/ai-mobile-chat-snapshots-v1.sql supabase/tests/cloud-chat-auth-fixture.sql supabase/drafts/ai-mobile-chat-cloud-v1.sql supabase/tests/ai-mobile-chat-cloud-v1.sql supabase/drafts/ai-mobile-workspace-primary-v1.sql supabase/tests/ai-mobile-workspace-primary-v1.sql; do
+          for file in supabase/tests/sync-synthetic-schema.sql supabase/migrations/202611100002_research.sql supabase/tests/sync-before-draft.sql supabase/drafts/ai-sync-v1.sql supabase/tests/sync-v1.sql supabase/tests/sync-bound-v1.sql supabase/drafts/ai-sync-workspace-v1.sql supabase/tests/sync-workspace-v1.sql supabase/drafts/ai-mobile-chat-snapshots-v1.sql supabase/tests/ai-mobile-chat-snapshots-v1.sql supabase/tests/cloud-chat-auth-fixture.sql supabase/drafts/ai-mobile-chat-cloud-v1.sql supabase/tests/ai-mobile-chat-cloud-v1.sql supabase/drafts/ai-mobile-workspace-primary-v1.sql supabase/tests/ai-mobile-workspace-primary-v1.sql supabase/drafts/ai-mobile-workspace-templates-v1.sql supabase/tests/ai-mobile-workspace-templates-v1.sql; do
             docker exec -i "$SYNC_PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d sync_fixture < "$file"
           done
       - name: Concurrent replay under two sessions
