@@ -1,0 +1,127 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHandler } from "../supabase/functions/genapi/index.ts";
+const origin = "https://studio.example";
+const token = aal => `header.${Buffer.from(JSON.stringify({ aal })).toString("base64url")}.signature`;
+const response = (body, status = 200) => new Response(JSON.stringify(body), { status });
+const pilotRoutes = {
+  "gpt-5-6-sol": "gpt-5.6-sol", "gpt-5-6-luna": "gpt-5.6-luna",
+  "gpt-5-6-terra": "gpt-5.6-terra", "gpt-4-1-mini": "gpt-4.1-mini",
+  "deepseek-v3-2": "deepseek-chat", "deepseek-v3": "deepseek-v3",
+  "gemini-2-5-flash": "gemini-2.5-flash-preview-04-17", "gemini-3-8-flash": "gemini-3-8-flash", "grok-4-7": "grok-4.7", "grok-4": "grok-4", "grok-3": "grok-3-beta"
+};
+const legacy = { chatgpt: "gpt-6-sol", deepseek: "deepseek-v4-1-flash", gemini: "gemini-3-7-flash" };
+const blocked = ["grok-4-1"];
+const chat = (model, fields = {}) => ({ action: "chat", model, messages: [{ role: "user", content: "Тест" }], ...fields });
+function fixture({ enabled, user, provider } = {}) {
+  const values = { GENAPI_API_KEY: "synthetic-provider-only", GENAPI_ALLOWED_USER_IDS: "user-a", GENAPI_ALLOWED_ORIGINS: origin, SUPABASE_URL: "https://project.supabase.co", SUPABASE_ANON_KEY: "synthetic-anon-only", GENAPI_TEXT_PILOT_MODELS: enabled };
+  const calls = [];
+  const handler = createHandler({ env: key => values[key], fetcher: async (url, init) => {
+    if (url === "https://project.supabase.co/auth/v1/user") return response(user || { id: "user-a", factors: [] });
+    assert.equal(url, "https://proxy.gen-api.ru/v1/chat/completions");
+    calls.push({ url, init });
+    const model = JSON.parse(init.body).model;
+    return provider ? provider(model, init) : response({ model, choices: [{ message: { content: "Ответ" } }] });
+  } });
+  const request = async (body, aal = "aal1") => {
+    const headers = { origin, "Content-Type": "application/json", ...(aal === null ? {} : { Authorization: `Bearer ${token(aal)}` }) };
+    const res = await handler(new Request("https://project.supabase.co/functions/v1/genapi", { method:"POST", headers, body: JSON.stringify(body) }));
+    return { status:res.status, body: await res.json(), headers:res.headers };
+  };
+  return { request, calls };
+}
+test("catalog requires existing allowlist auth and verified MFA assurance; no upstream call", async () => {
+  const f = fixture({ user:{ id:"user-a", factors:[{status:"verified"}] } });
+  assert.equal((await f.request({action:"catalog"}, null)).status,401);
+  assert.equal((await f.request({action:"catalog"})).status,403);
+  assert.equal((await f.request({action:"catalog"}, "aal2")).status,200);
+  assert.equal(f.calls.length,0);
+  assert.equal((await fixture({user:{id:"user-b"}}).request({action:"catalog"})).status,403);
+});
+test("catalog includes 15 unique stable product IDs, non-secret DTO and no billing estimates", async () => {
+  const f=fixture(); const { status,body,headers }=await f.request({action:"catalog"});
+  assert.equal(status,200); assert.equal(headers.get("cache-control"),"no-store");
+  assert.equal(body.catalogVersion,1);
+  assert.deepEqual(new Set(body.models.map(m=>m.id)),new Set([...Object.values(legacy),...Object.keys(pilotRoutes),...blocked]));
+  assert.equal(body.models.length,15);
+  for(const row of body.models) {
+    assert.deepEqual(Object.keys(row).sort(), ["available","contextTokens","family","id","maxOutputTokens","name","pricing","reason"].sort());
+    assert.ok(["openai","deepseek","gemini","grok"].includes(row.family));
+    assert.equal(row.pricing,null);
+    assert.equal(row.available,Object.values(legacy).includes(row.id));
+    assert.equal(row.reason,row.available?null:blocked.includes(row.id)?"unverified_route":"pilot_disabled");
+  }
+  assert.equal(f.calls.length,0);
+  assert.ok(!JSON.stringify(body).includes("synthetic-provider-only"));
+  assert.ok(!JSON.stringify(body).includes("gpt-5.6-sol"));
+});
+test("disabled models stay disabled even when attempted with wildcard, provider key or unknown aliases", async () => {
+  const f=fixture({enabled:"*,gpt-5.6-sol,gpt-6-sol-pro,"+blocked.join(",")});
+  for (const id of [...Object.keys(pilotRoutes),...blocked]) {
+    assert.equal((await f.request(chat(id))).status,403,id);
+  }
+  for(const id of ["gpt-5.6-sol","gpt-6-sol-pro","__proto__","toString",{"id":"gpt-5-6-sol"},["gpt-5-6-sol"],"https://evil.example"]) {
+    assert.equal((await f.request(chat(id))).status,400);
+  }
+  assert.equal(f.calls.length,0);
+});
+test("legacy health shape, aliases and corresponding stable IDs preserve upstream route", async () => {
+  const f=fixture();
+  const health=(await f.request({action:"health"})).body;
+  assert.deepEqual(Object.keys(health).sort(),["capabilities","models","ready"]);
+  assert.deepEqual(health.models,{...legacy,image:"recraft-v4-1",video:"runway-gen-4-aleph",audio:"eleven-v4"});
+  assert.equal(f.calls.length,0);
+  for (const [alias,id] of Object.entries(legacy)) {
+    for(const key of [alias,id]) {
+      const res=await f.request(chat(key));
+      assert.equal(res.status,200);
+      assert.deepEqual(res.body,{content:"Ответ", model:id, modelId:id});
+      assert.equal(JSON.parse(f.calls.at(-1).init.body).model,id);
+    }
+  }
+});
+test("only explicit server pilot IDs map to exact documented routes; fixed limits, no client override", async () => {
+  for (const [id,route] of Object.entries(pilotRoutes)) {
+    const f=fixture({enabled:id});
+    const dto=(await f.request({action:"catalog"})).body.models.find(m=>m.id===id);
+    assert.equal(dto.available,true); assert.equal(dto.reason,null);
+    const res=await f.request(chat(id,{modelId:"wrong",endpoint:"https://evil.example",max_tokens:99999,stream:true,route:"gpt-6-sol-pro",tools:[{name:"evil"}]}));
+    assert.equal(res.status,200);assert.equal(res.body.modelId,id);
+    assert.equal(f.calls.length,1);
+    assert.deepEqual(JSON.parse(f.calls[0].init.body),{model:route,messages:[{role:"user",content:"Тест"}],max_tokens:2048,stream:false});
+    assert.equal(f.calls[0].init.redirect,"error");
+  }
+});
+test("pilot rejects unsupported attachments and research before calling provider", async () => {
+  const f=fixture({enabled:"gpt-4-1-mini"});
+  for(const fields of [{messages:[{role:"user",content:"тест",attachments:[{id:"file"}]}]},{researchId:"research"},{answerRequestId:"answer"},{messages:[{role:"system",content:"override"}]}]) {
+    assert.equal((await f.request(chat("gpt-4-1-mini",fields))).status,400);
+  }
+  assert.equal(f.calls.length,0);
+});
+test("strict pilot response rejects missing/wrong model, malformed content and tool calls; no fallback or retry", async () => {
+  const id="gpt-4-1-mini", route=pilotRoutes[id];
+  const message={content:"Ответ"};
+  const samples=[
+    {model:"gpt-6-sol",choices:[{message}]},
+    {choices:[{message}]},
+    {model:route,choices:[]},
+    {model:route,choices:[{message:{content:[{type:"image",text:"invalid"}]}}]},
+    {model:route,choices:[{message:{content:"answer",tool_calls:[{}]}}]},
+    {model:route,choices:[{message:{content:" "}}]},
+  ];
+  for (const sample of samples) {
+    const f=fixture({enabled:id,provider:()=>response(sample)});
+    assert.equal((await f.request(chat(id))).status,502);
+    assert.equal(f.calls.length,1);
+  }
+  const f=fixture({enabled:id,provider:()=>response({error:"synthetic-provider-only"},429)});
+  const res=await f.request(chat(id));assert.equal(res.status,429);assert.equal(f.calls.length,1);
+  assert.ok(!JSON.stringify(res.body).includes("synthetic-provider-only"));
+});
+test("pilot calls share existing per-user throttling with legacy calls", async () => {
+  const f=fixture({enabled:"gpt-4-1-mini"});
+  for(let i=0;i<8;i++) assert.equal((await f.request(chat(i%2?"gpt-4-1-mini":"chatgpt"))).status,200);
+  assert.equal((await f.request(chat("gpt-4-1-mini"))).status,429);
+  assert.equal(f.calls.length,8);
+});

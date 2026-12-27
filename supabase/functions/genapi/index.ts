@@ -4,6 +4,7 @@ import { hydrateAttachments, CAPABILITIES } from "./attachments.mjs";
 import { authenticatedUser, AuthError } from "../_shared/auth.mjs";
 import { postGenapiChat } from "../_shared/genapi-transport.mjs";
 import { groundedChat } from "../_shared/grounded-chat.mjs";
+import { textCatalog, resolveTextModel, validPilotResponse } from "./text-catalog.mjs";
 class GatewayError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -144,6 +145,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       const apiKey = env("GENAPI_API_KEY");
       if (!apiKey) throw new GatewayError(503, "В Secrets Supabase отсутствует GENAPI_API_KEY.");
       if (body.action === "health") return json(200, { ready: true, models: MODELS, capabilities: CAPABILITIES });
+      if (body.action === "catalog") return json(200, textCatalog(env));
       if (body.action === "status") {
         const job = await readTicket(apiKey, user.id, body.ticket);
         const result = await provider(`request/get/${job.requestId}`, apiKey);
@@ -152,13 +154,20 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         return json(200, { requestId: job.requestId, model: job.model, status: result.status === "success" ? "success" : "processing", urls: result.status === "success" ? outputUrls(result) : [] });
       }
       if (!["chat", "media"].includes(body.action)) throw new GatewayError(400, "Неизвестное действие.");
-      const slug = MODELS[body.model];
-      if (!slug) throw new GatewayError(400, "Неизвестная модель.");
-      let payload;
+      let slug, textModel, payload;
       if (body.action === "chat") {
-        if (!["chatgpt", "deepseek", "gemini"].includes(body.model)) throw new GatewayError(400, "Выбери текстовую модель.");
-        payload = { model: slug, messages: validateMessages(body.messages), max_tokens: 2048, stream: false };
+        textModel = resolveTextModel(body.model, env);
+        if (!textModel) throw new GatewayError(400, "Выбери текстовую модель.");
+        if (textModel.unavailable) throw new GatewayError(403, "Эта модель пока недоступна.");
+        slug = textModel.alias ? MODELS[textModel.alias] : textModel.route;
+        const messages = validateMessages(body.messages);
+        if (!textModel.alias && (body.researchId !== undefined || body.answerRequestId !== undefined || messages.some(message => message.attachments?.length))) {
+          throw new GatewayError(400, "Для этой текстовой модели пока доступны только сообщения без вложений и поиска.");
+        }
+        payload = { model: slug, messages, max_tokens: 2048, stream: false };
       } else {
+        if (typeof body.model !== "string" || !["image", "video", "audio"].includes(body.model)) throw new GatewayError(400, "Неизвестная медиа-модель.");
+        slug = MODELS[body.model];
         // Polling is used instead of webhooks. GenAPI rejects an explicitly null callback_url.
         payload = mediaInput(body);
       }
@@ -171,21 +180,22 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       inFlight.set(user.id, (inFlight.get(user.id) || 0) + 1); runningUser = user.id;
       if (body.action === "chat" && payload.messages.some(message => message.attachments?.length)) {
         try {
-          payload.messages = await hydrateAttachments(payload.messages, body.model, { userId: user.id, supabaseUrl, supabaseKey, authorization, fetcher, tools: attachmentTools });
+          payload.messages = await hydrateAttachments(payload.messages, textModel.alias, { userId: user.id, supabaseUrl, supabaseKey, authorization, fetcher, tools: attachmentTools });
         } catch (error) {
           throw new GatewayError(400, `Не удалось обработать вложения: ${String(error.message || "проверь формат и размер файлов").slice(0, 350)}`);
         }
       }
       if (body.action === "chat" && body.researchId) {
-        try { return json(200, await groundedChat({ body, user, env, fetcher, messages: payload.messages, provider: value => provider("chat", apiKey, value) })); }
+        try { return json(200, { ...await groundedChat({ body: { ...body, model: textModel.alias }, user, env, fetcher, messages: payload.messages, provider: value => provider("chat", apiKey, value) }), modelId: textModel.id }); }
         catch (error) { if (error instanceof GatewayError) throw error; throw new GatewayError(400, String(error.message || "Не удалось проверить поисковый ответ.").slice(0, 350)); }
       }
       const result = await provider(body.action === "chat" ? "chat" : `networks/${slug}`, apiKey, payload);
       if (body.action === "chat") {
+        if (!textModel.alias && !validPilotResponse(result, slug)) throw new GatewayError(502, "GenAPI вернул неподтверждённую модель или неподдерживаемый ответ.");
         const content = result.choices?.[0]?.message?.content;
         const answer = typeof content === "string" ? content : Array.isArray(content) ? content.map(p => p.text || "").join("") : "";
         if (!answer.trim() || answer.length > 100000) throw new GatewayError(502, "GenAPI вернул пустой или неподдерживаемый ответ.");
-        return json(200, { content: answer, model: slug });
+        return json(200, { content: answer, model: slug, modelId: textModel.id });
       }
       const requestId = result.request_id ?? result.id;
       if (!/^\d+$/.test(String(requestId))) throw new GatewayError(502, "GenAPI не вернул ID задачи. Проверь личный кабинет перед повторной отправкой.");
