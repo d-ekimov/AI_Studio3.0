@@ -4,6 +4,7 @@ import { hydrateAttachments, CAPABILITIES } from "./attachments.mjs";
 import { authenticatedUser, AuthError } from "../_shared/auth.mjs";
 import { postGenapiChat } from "../_shared/genapi-transport.mjs";
 import { groundedChat } from "../_shared/grounded-chat.mjs";
+import { createOwnerRuntime } from "./multi-owner-runtime.mjs";
 import { planRound } from "./multi-plan.mjs";
 import { advanceRound } from "./multi-runner.mjs";
 import { textCatalog, resolveTextModel, validPilotResponse } from "./text-catalog.mjs";
@@ -246,4 +247,13 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
   };
 }
 
-if (typeof Deno !== "undefined") Deno.serve(createHandler());
+if (typeof Deno !== "undefined") {
+  const env=name=>Deno.env.get(name);
+  let multiRuntime=null;
+  if(env("GENAPI_MULTI_OWNER_DIRECT")==="true"&&env("SUPABASE_URL")&&env("SUPABASE_SERVICE_ROLE_KEY")){
+    const {createClient}=await import("npm:@supabase/supabase-js@2.49.4");
+    const client=createClient(env("SUPABASE_URL"),env("SUPABASE_SERVICE_ROLE_KEY"),{auth:{persistSession:false,autoRefreshToken:false}});
+    multiRuntime=createOwnerRuntime(client,env);
+  }
+  Deno.serve(createHandler({env,multiRuntime}));
+}
