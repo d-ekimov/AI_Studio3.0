@@ -153,6 +153,14 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         const enabled=csv(env("GENAPI_MULTI_PILOT_USER_IDS")).includes(user.id)&&env("GENAPI_MULTI_OWNER_DIRECT")==="true"&&!!multiRuntime?.createRound;
         return json(200,{enabled,mode:enabled?"owner_direct":"disabled",historyModes:[100,200,500],maxParticipants:15});
       }
+      if (body.action === "multi-list" || body.action === "multi-restore") {
+        if (!csv(env("GENAPI_MULTI_PILOT_USER_IDS")).includes(user.id)||env("GENAPI_MULTI_OWNER_DIRECT")!=="true"||!multiRuntime) throw new GatewayError(403,"Мульти-ИИ пока недоступен.");
+        if(body.action==="multi-list")return json(200,{chats:await multiRuntime.listChats(user.id)});
+        const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if(![body.chatId,body.branchId].every(v=>typeof v==="string"&&uuid.test(v))||(body.before!=null&&(!Number.isSafeInteger(body.before)||body.before<0)))throw new GatewayError(400,"Некорректный запрос истории.");
+        const messages=await multiRuntime.restoreMessages({userId:user.id,chatId:body.chatId,branchId:body.branchId,before:body.before??null});
+        return json(200,{messages,nextBefore:messages.length===20?messages.at(-1).sequence_no:null});
+      }
       if (body.action === "multi-create") {
         if (!csv(env("GENAPI_MULTI_PILOT_USER_IDS")).includes(user.id) || env("GENAPI_MULTI_OWNER_DIRECT")!=="true" || !multiRuntime?.createRound) throw new GatewayError(403,"Мульти-ИИ пока недоступен.");
         const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
