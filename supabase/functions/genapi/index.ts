@@ -7,7 +7,7 @@ import { groundedChat } from "../_shared/grounded-chat.mjs";
 import { createOwnerRuntime } from "./multi-owner-runtime.mjs";
 import { planRound } from "./multi-plan.mjs";
 import { advanceRound } from "./multi-runner.mjs";
-import { createOwnerRuntime041, advanceRound041, callMultiProvider, chatCompletionLimit, publicRound, MultiControlError } from "./multi-041.mjs";
+import { createOwnerRuntime041, advanceRound041, callMultiProvider, chatCompletionLimit, publicRound, publicRoundForClient, MultiControlError } from "./multi-041.mjs";
 import { createMediaTaskStore, mediaTaskAction } from "./media-task-runtime.mjs";
 import { MediaV2Error } from "./media-v2.mjs";
 import { textCatalog, resolveTextModel, validPilotResponse, CHAT_LENGTH_LIMITS } from "./text-catalog.mjs";
@@ -174,6 +174,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         if(!csv(env("GENAPI_MULTI_PILOT_USER_IDS")).includes(user.id)||env("GENAPI_MULTI_OWNER_DIRECT")!=="true")throw new GatewayError(403,"Мульти-ИИ пока недоступен.");
         const uuid=v=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
         const indexOk=v=>v==null||Number.isInteger(v)&&v>=0&&v<=15;
+        const legacyClient=body.clientControlsVersion!==1&&body.expectedIndex==null;
         if(body.action==="multi-list"){
           const query=body.query??"", cursor=body.cursor??null;
           if(typeof query!=="string"||query.length>120||cursor!==null&&(!uuid(cursor?.chatId)||!uuid(cursor?.branchId)||typeof cursor?.pinned!=="boolean"||typeof cursor?.updatedAt!=="string"||!Number.isFinite(Date.parse(cursor.updatedAt))))throw new GatewayError(400,"Некорректный курсор истории.");
@@ -186,7 +187,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         if(body.action==="multi-create"){
           if(![body.chatId,body.branchId,body.roundId].every(uuid))throw new GatewayError(400,"Некорректные идентификаторы обсуждения.");
           let plan;try{plan=planRound(body,env,user.id);}catch{throw new GatewayError(400,"Некорректные настройки обсуждения.");}
-          return json(200,publicRound(await multiRuntime.createRound({userId:user.id,chatId:body.chatId,branchId:body.branchId,roundId:body.roundId,plan})));
+          return json(200,publicRoundForClient(await multiRuntime.createRound({userId:user.id,chatId:body.chatId,branchId:body.branchId,roundId:body.roundId,plan}),legacyClient));
         }
         if(body.action==="multi-rename"||body.action==="multi-pin"){
           if(!uuid(body.chatId)||body.action==="multi-rename"&&(typeof body.title!=="string"||!body.title.trim()||body.title.length>120)||body.action==="multi-pin"&&typeof body.pinned!=="boolean")throw new GatewayError(400,"Некорректные параметры чата.");
@@ -201,7 +202,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         if(body.action==="multi-status"){
           const round=await multiRuntime.store.load(body.roundId,user.id);
           if(!round)throw new MultiControlError("round_not_found",404);
-          return json(200,publicRound(round));
+          return json(200,publicRoundForClient(round,legacyClient));
         }
         if(["multi-stop","multi-resume","multi-skip","multi-retry","multi-reconcile"].includes(body.action)){
           if(body.action==="multi-reconcile"&&(body.decision!=="skip_unknown"||body.confirmed!==true)||body.action==="multi-retry"&&body.confirmed!==true)throw new GatewayError(400,"Требуется явное подтверждение.");
@@ -216,7 +217,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
           window.count++;windows.set(user.id,window);inFlight.set(user.id,(inFlight.get(user.id)||0)+1);runningUser=user.id;
           const {store,memoryStore,authorize}=multiRuntime;
           const selected=modelId=>resolveTextModel(modelId,env,user.id);
-          const result=await advanceRound041({store,memoryStore,roundId:body.roundId,userId:user.id,expectedIndex:body.expectedIndex,
+          const result=await advanceRound041({store,memoryStore,roundId:body.roundId,userId:user.id,expectedIndex:body.expectedIndex,legacyClient,
             authorize:async params=>{const model=selected(params.participant.modelId);return !!model&&!model.unavailable&&model.id===params.participant.modelId&&await authorize(params);},
             reply:async({modelId,messages,length})=>{
               const model=selected(modelId);
@@ -229,7 +230,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
               return await callMultiProvider({fetcher,apiKey,modelId,slug,family,messages,length,transport:postGenapiChat});
             }
           });
-          return json(200,publicRound(result));
+          return json(200,publicRoundForClient(result,legacyClient));
         }
         throw new GatewayError(400,"Неизвестное действие.");
       }
@@ -343,7 +344,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       if (!/^\d+$/.test(String(requestId))) throw new GatewayError(502, "GenAPI не вернул ID задачи. Проверь личный кабинет перед повторной отправкой.");
       return json(200, { requestId, ticket: await ticket(apiKey, user.id, requestId, body.model), model: body.model });
     } catch (error) {
-      if(error instanceof MultiControlError)return json(error.status,{error:"Операция Мульти-ИИ не завершена. Проверь состояние раунда.",code:error.code});
+      if(error instanceof MultiControlError)return json(error.status,{error:error.code==="client_upgrade_required"?"Этот раунд использует новые возможности. Обновите приложение до 0.4.1; история сохранена.":"Операция Мульти-ИИ не завершена. Проверь состояние раунда.",code:error.code});
       if (error instanceof GatewayError || error instanceof AuthError || error instanceof MediaV2Error) return json(error.status, { error: error.message,...(error.code?{code:error.code}:{}) });
       if (["TimeoutError", "AbortError"].includes(error?.name)) return json(504, { error: "Время ожидания истекло. Задача могла быть принята GenAPI; проверь кабинет перед повтором." });
       return json(502, { error: "Не удалось выполнить запрос. Проверь подключение и кабинет GenAPI перед повтором." });

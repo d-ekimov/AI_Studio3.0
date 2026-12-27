@@ -20,6 +20,19 @@ export const roundMap=r=>r?{
  status:r.status,attemptId:r.attempt_id,reason:r.reason,steps:r.steps,currentIndex:r.step_cursor,
  stopRequested:r.stop_requested===true,createdAt:r.created_at??null,updatedAt:r.updated_at
 }:null;
+// Signed Android 0.4.0 understands replies only as a contiguous participant prefix.
+// Never invent a reply or allow that client to advance a round after a skip.
+export function assertLegacyRound(round) {
+ const replies=round?.replies,participants=round?.plan?.participants;
+ if(!Array.isArray(replies)||!Array.isArray(participants)||!["ready","claimed","completed","stopped","settlement_unknown"].includes(round.status)||
+   round.currentIndex!==replies.length||replies.length>participants.length||
+   replies.some((r,i)=>!r||r.modelId!==participants[i]?.modelId||typeof r.text!=="string"||(r.index!==undefined&&r.index!==i))||
+   round.steps?.some(step=>step.status==="skipped"))throw new MultiControlError("client_upgrade_required",409);
+}
+export function publicRoundForClient(round,legacy) {
+ if(legacy)assertLegacyRound(round);
+ return publicRound(round);
+}
 export function publicRound(r){
  const step=r.steps?.[r.currentIndex],failed=r.status==="stopped"&&step?.status==="failed";
  return {id:r.id,chatId:r.chatId,branchId:r.branchId,participants:r.plan.participants,prompt:r.plan.prompt,
@@ -165,9 +178,10 @@ export async function callMultiProvider({fetcher,apiKey,modelId,slug,family,mess
  catch{if(response.ok)return unknown("invalid_provider_response",{httpStatus:response.status,providerRef:safeRef(response.headers?.get?.("x-request-id"))});}
  return classifyReply(response,data,{modelId,slug,family});
 }
-export async function advanceRound041({store,roundId,userId,expectedIndex,reply,authorize,memoryStore}){
+export async function advanceRound041({store,roundId,userId,expectedIndex,reply,authorize,memoryStore,legacyClient=false}){
  let round=await store.load(roundId,userId);
  if(!round)throw new MultiControlError("round_not_found",404);
+ if(legacyClient)assertLegacyRound(round);
  if(round.status!=="ready"||Number.isInteger(expectedIndex)&&round.currentIndex!==expectedIndex)return round;
  const i=round.currentIndex,p=round.plan.participants[i];
  if(!p)throw new MultiControlError("invalid_round");

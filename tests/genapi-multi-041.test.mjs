@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {advanceRound041,classifyReply,callMultiProvider,chatCompletionLimit,createOwnerRuntime041} from "../supabase/functions/genapi/multi-041.mjs";
+import {advanceRound041,classifyReply,callMultiProvider,chatCompletionLimit,createOwnerRuntime041,publicRoundForClient} from "../supabase/functions/genapi/multi-041.mjs";
 import {participantMessages} from "../supabase/functions/genapi/multi-plan.mjs";
 const scopes={modelId:"gpt-5-6-terra",slug:"gpt-5-6-terra",family:"openai"};
 test("Terra accepts exact id or exact OpenAI prefix, rejects other variants",()=>{
@@ -138,3 +138,29 @@ test("real gateway action contract: owner gate, Terra sequence, stale advance, c
  assert.equal(nested.reason,"provider_model_rejected");assert.ok(!JSON.stringify(nested).includes("private request detail"));
  assert.equal(classifyReply(new Response("{}",{status:400}),{error:{code:"arbitrary_private_value"}},scopes).reason,"provider_rejected");
  });
+
+test("signed 0.4.0 status and advance cannot misread or dispatch a round with skipped participant",async()=>{
+ const {createHandler}=await import("../supabase/functions/genapi/index.ts");
+ const ids=["gpt-4-1-mini","gpt-5-6-terra","deepseek-v3","grok-4"],roundId="00000000-0000-0000-0000-000000000033",chatId="00000000-0000-0000-0000-000000000034",branchId="00000000-0000-0000-0000-000000000035";
+ const replies=[{index:0,modelId:ids[0],text:"A genuine"},{index:2,modelId:ids[2],text:"C genuine"}];
+ const state={id:roundId,userId:"owner",chatId,branchId,status:"ready",currentIndex:3,plan:{participants:ids.map(modelId=>({modelId})),prompt:"Synthetic"},replies,steps:[{status:"completed"},{status:"skipped"},{status:"completed"},{status:"waiting"}]};
+ const history=[{role:"assistant",participant_id:ids[2],content:"C genuine",sequence_no:3},{role:"assistant",participant_id:ids[0],content:"A genuine",sequence_no:2},{role:"user",content:"Synthetic",sequence_no:1}];
+ let claims=0,calls=0;
+ const runtime={controlsVersion:1,version:async()=>true,store:{load:async()=>state,claim:async()=>{claims++;throw Error("legacy claim attempted");}},authorize:async()=>true,
+ listChats:async()=>({chats:[{chat_id:chatId,branch_id:branchId},{chat_id:"unrelated"}],nextCursor:null}),
+ restoreMessages:async()=>({messages:history,nextBefore:null})};
+ const values={GENAPI_API_KEY:"fake-key",GENAPI_ALLOWED_USER_IDS:"owner",GENAPI_ALLOWED_ORIGINS:"https://studio.example",SUPABASE_URL:"https://project.supabase.co",SUPABASE_ANON_KEY:"test-pub",GENAPI_MULTI_OWNER_DIRECT:"true",GENAPI_MULTI_PILOT_USER_IDS:"owner",GENAPI_TEXT_PILOT_USER_IDS:"owner",GENAPI_TEXT_PILOT_MODELS:ids.join(",")};
+ const handler=createHandler({env:k=>values[k],multiRuntime:runtime,fetcher:async(url)=>{if(url.endsWith("/auth/v1/user"))return Response.json({id:"owner",factors:[]});calls++;throw Error("provider called");}});
+ const request=async(body)=>{const res=await handler(new Request("https://project.supabase.co/functions/v1/genapi",{method:"POST",headers:{authorization:"Bearer a.b.c","content-type":"application/json"},body:JSON.stringify(body)}));return {status:res.status,data:await res.json()};};
+ for(const action of ["multi-status","multi-advance"]){
+  const legacy=await request({action,roundId});
+  assert.equal(legacy.status,409);assert.equal(legacy.data.code,"client_upgrade_required");
+  assert.match(legacy.data.error,/0\.4\.1/);
+ }
+ const modern=await request({action:"multi-status",roundId,clientControlsVersion:1});assert.equal(modern.status,200);assert.deepEqual(modern.data.replies,replies);
+ assert.equal((await request({action:"multi-list"})).data.chats.length,2);
+ assert.deepEqual((await request({action:"multi-restore",chatId,branchId,before:null})).data.messages,history);
+ assert.equal(claims,0);assert.equal(calls,0);assert.deepEqual(state.replies,replies);
+ const compatible={...state,currentIndex:1,replies:[replies[0]],steps:[{status:"completed"},{status:"waiting"}]};
+ assert.deepEqual(publicRoundForClient(compatible,true).replies,[replies[0]]);
+});
