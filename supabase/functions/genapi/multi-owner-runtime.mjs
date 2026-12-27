@@ -6,6 +6,18 @@ export function createOwnerRuntime(client,env){
  return {
   store,memoryStore:createMemoryStore(client),
   authorize:async({round})=>allowed(round.userId),
+  async listChats(userId){
+   if(!allowed(userId))throw new Error("multi_denied");
+   const {data,error}=await client.rpc("multi_list_chats",{p_user:userId});
+   if(error||!Array.isArray(data))throw new Error("chat_list_failed");
+   return data;
+  },
+  async restoreMessages({userId,chatId,branchId,before=null}){
+   if(!allowed(userId))throw new Error("multi_denied");
+   const {data,error}=await client.rpc("multi_restore_messages",{p_user:userId,p_chat:chatId,p_branch:branchId,p_before:before,p_limit:20});
+   if(error||!Array.isArray(data))throw new Error("restore_failed");
+   return data;
+  },
   async createRound({userId,chatId,branchId,roundId,plan}){
    if(!allowed(userId))throw new Error("multi_denied");
    const {error}=await client.rpc("multi_create_owner_round",{p_user:userId,p_chat:chatId,p_branch:branchId,p_round:roundId,p_plan:plan});
