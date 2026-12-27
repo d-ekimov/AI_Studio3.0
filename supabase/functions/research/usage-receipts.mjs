@@ -13,7 +13,7 @@ export function tokenReceipt(model,stage,usage) {
  const validTotal=!own(usage,"total_tokens") || (Object.hasOwn(tokens,"total_tokens")&&pair&&
    Number.isSafeInteger(tokens.prompt_tokens+tokens.completion_tokens)&&tokens.total_tokens===tokens.prompt_tokens+tokens.completion_tokens);
  // Two reported counters are the minimum; total is optional, never synthesized.
- const reported=pair&&validTotal;
+ const reported=pair&&Number.isSafeInteger(tokens.prompt_tokens+tokens.completion_tokens)&&validTotal;
  return {version:1,provider:"genapi",model,stage,unit:"tokens",status:reported?"reported":"unknown",
   reconciliation_required:!reported,tokens};
 }
@@ -22,7 +22,7 @@ export function tavilyReceipt(stage,reserved,usage) {
  const reported=own(usage,"credits")&&credit(usage.credits);
  const actual=reported?usage.credits:null;
  return {version:1,provider:"tavily",stage,unit:"credits",status:reported?"reported":"unknown",
-  reconciliation_required:!reported,reported_credits:actual,reserved_credits:reserved,
+  reconciliation_required:!reported||actual>reserved,reported_credits:actual,reserved_credits:reserved,
   accounting_credits:reported?actual:reserved,accounting_basis:reported?"reported":"reservation_fallback"};
 }
 // The existing answer+verification row used these two keys. Preserve the keys,
