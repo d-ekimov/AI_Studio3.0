@@ -5,6 +5,8 @@ CREATE TABLE IF NOT EXISTS storage.objects(bucket_id text NOT NULL,name text NOT
 BEGIN;
 INSERT INTO public.ai_chats(id,user_id,title,model) VALUES('33333333-3333-4333-8333-333333333333','11111111-1111-4111-8111-111111111111','Fixture attachment','chatgpt');
 INSERT INTO storage.objects(bucket_id,name) VALUES('chat-attachments','11111111-1111-4111-8111-111111111111/chat/33333333-3333-4333-8333-333333333333/44444444-4444-4444-8444-444444444444.txt');
+INSERT INTO public.ai_chats(id,user_id,title,model) VALUES('55555555-5555-4555-8555-555555555555','11111111-1111-4111-8111-111111111111','Mapped legacy fixture','chatgpt');
+INSERT INTO public.ai_sync_import_map(user_id,source_namespace,entity_kind,local_id,target_id) VALUES('11111111-1111-4111-8111-111111111111','77777777-7777-4777-8777-777777777777','chat','mapped-local','55555555-5555-4555-8555-555555555555');
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
 DO $$
@@ -27,6 +29,8 @@ BEGIN
  BEGIN PERFORM public.ai_mobile_chat_cloud_write_v1(b,'chat-1',0,p,false,false);RAISE EXCEPTION 'foreign write';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
  BEGIN PERFORM count(*) FROM public.ai_mobile_chat_records;RAISE EXCEPTION 'direct read';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
  PERFORM set_config('request.jwt.claim.sub',b::text,true);
+ BEGIN PERFORM public.ai_mobile_chat_cloud_list_v1(b);RAISE EXCEPTION 'MFA bypass';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ PERFORM set_config('request.jwt.claims','{"aal":"aal2"}',true);
  IF jsonb_array_length(public.ai_mobile_chat_cloud_list_v1(b)->'rows')<>0 THEN RAISE EXCEPTION 'cross-account read';END IF;
  PERFORM set_config('request.jwt.claim.sub',a::text,true);
  r:=public.ai_mobile_chat_cloud_write_v1(a,'chat-1',2,NULL,true,true);
@@ -34,5 +38,7 @@ BEGIN
  r:=public.ai_mobile_chat_cloud_list_v1(a)->'rows'->0;
  IF r->>'deleted'<>'true' OR r->'payload'<>'null'::jsonb THEN RAISE EXCEPTION 'tombstone contains content';END IF;
  IF public.ai_mobile_chat_cloud_write_v1(a,'chat-1',2,p2,false,false)->>'status'<>'deleted' THEN RAISE EXCEPTION 'resurrection';END IF;
+ IF public.ai_mobile_chat_cloud_write_v1(a,'mapped-local',0,NULL,true,true)->>'status'<>'saved' THEN RAISE EXCEPTION 'mapped delete';END IF;
+ IF EXISTS(SELECT 1 FROM public.ai_chats WHERE id='55555555-5555-4555-8555-555555555555') THEN RAISE EXCEPTION 'legacy linked chat remains';END IF;
 END;$$;
 ROLLBACK;

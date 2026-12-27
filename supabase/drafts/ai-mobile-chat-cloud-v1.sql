@@ -12,10 +12,17 @@ CREATE TABLE public.ai_mobile_chat_records (
 );
 ALTER TABLE public.ai_mobile_chat_records ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.ai_mobile_chat_records FROM PUBLIC,anon,authenticated;
+CREATE FUNCTION public.ai_mobile_chat_cloud_authorized_v1(p_expected_user uuid) RETURNS boolean
+ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
+ SELECT auth.uid() IS NOT NULL AND auth.uid()=p_expected_user
+ AND EXISTS(SELECT 1 FROM auth.users u WHERE u.id=p_expected_user AND NOT coalesce(u.is_anonymous,false) AND (u.email_confirmed_at IS NOT NULL OR u.phone_confirmed_at IS NOT NULL))
+ AND (NOT EXISTS(SELECT 1 FROM auth.mfa_factors f WHERE f.user_id=p_expected_user AND f.status::text='verified') OR coalesce(auth.jwt()->>'aal','')='aal2');
+$$;
+REVOKE ALL ON FUNCTION public.ai_mobile_chat_cloud_authorized_v1(uuid) FROM PUBLIC,anon,authenticated;
 CREATE FUNCTION public.ai_mobile_chat_cloud_capabilities_v1(p_expected_user uuid)
  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 BEGIN
- IF auth.uid() IS NULL OR auth.uid() IS DISTINCT FROM p_expected_user THEN RAISE EXCEPTION 'account mismatch' USING ERRCODE='42501';END IF;
+ IF NOT coalesce(public.ai_mobile_chat_cloud_authorized_v1(p_expected_user),false) THEN RAISE EXCEPTION 'account mismatch' USING ERRCODE='42501';END IF;
  RETURN jsonb_build_object('version',1,'cloud_current',true,'max_messages',1000,'max_bytes',1000000,'tombstones',true);
 END;$$;
 CREATE FUNCTION public.ai_mobile_chat_payload_valid_v1(p_user uuid,p_id text,payload jsonb)
@@ -59,9 +66,9 @@ BEGIN
 END;$$;
 CREATE FUNCTION public.ai_mobile_chat_cloud_write_v1(p_expected_user uuid,p_id text,p_revision bigint,p_payload jsonb,p_deleted boolean,p_confirmed boolean)
  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
-DECLARE old public.ai_mobile_chat_records%ROWTYPE;newrev bigint; legacy uuid; prefix text;
+DECLARE old public.ai_mobile_chat_records%ROWTYPE;newrev bigint; legacy uuid; prefix text; linked uuid[];
 BEGIN
- IF auth.uid() IS NULL OR auth.uid() IS DISTINCT FROM p_expected_user THEN RAISE EXCEPTION 'account mismatch' USING ERRCODE='42501';END IF;
+ IF NOT coalesce(public.ai_mobile_chat_cloud_authorized_v1(p_expected_user),false) THEN RAISE EXCEPTION 'account mismatch' USING ERRCODE='42501';END IF;
  IF p_id IS NULL OR p_id !~ '^[A-Za-z0-9._:-]{1,128}$' OR p_revision IS NULL OR p_revision<0 OR p_deleted IS NULL THEN RETURN jsonb_build_object('status','invalid');END IF;
  IF p_deleted THEN
   IF p_confirmed IS DISTINCT FROM true OR p_payload IS NOT NULL THEN RETURN jsonb_build_object('status','consent_required');END IF;
@@ -85,13 +92,17 @@ BEGIN
   IF (SELECT count(*) FROM public.ai_mobile_chat_records WHERE user_id=p_expected_user)>=5000 THEN RETURN jsonb_build_object('status','capacity');END IF;
   newrev:=1;
  END IF;
- IF p_deleted AND p_id~'^(cloud-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
-  -- Storage is removed through the official storage API, not by SQL. Never
-  -- delete a legacy chat if its private storage objects still exist.
-  IF EXISTS(SELECT 1 FROM public.ai_chats WHERE id=legacy AND user_id=p_expected_user) THEN
+ IF p_deleted THEN
+  -- Legacy imports may have a different server chat ID. Resolve only explicit
+  -- own mappings and the exact linked UUID; no title/date/model guessing.
+  IF p_id~'^(cloud-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN legacy:=replace(p_id,'cloud-','')::uuid;END IF;
+  SELECT coalesce(array_agg(c.id),'{}'::uuid[]) INTO linked FROM public.ai_chats c
+   WHERE c.user_id=p_expected_user AND (c.id=legacy OR EXISTS(SELECT 1 FROM public.ai_sync_import_map m WHERE m.user_id=p_expected_user AND m.entity_kind='chat' AND m.local_id=p_id AND m.target_id=c.id));
+  FOREACH legacy IN ARRAY linked LOOP
+   prefix:=p_expected_user::text||'/chat/'||legacy::text||'/';
    IF EXISTS(SELECT 1 FROM storage.objects WHERE bucket_id='chat-attachments' AND left(name,length(prefix))=prefix) THEN RETURN jsonb_build_object('status','attachments_remaining');END IF;
-   DELETE FROM public.ai_chats WHERE id=legacy AND user_id=p_expected_user;
-  END IF;
+  END LOOP;
+  DELETE FROM public.ai_chats WHERE user_id=p_expected_user AND id=ANY(linked);
  END IF;
  IF newrev=1 THEN
   INSERT INTO public.ai_mobile_chat_records(user_id,id,revision,deleted,payload) VALUES(p_expected_user,p_id,newrev,p_deleted,p_payload);
@@ -104,7 +115,7 @@ CREATE FUNCTION public.ai_mobile_chat_cloud_list_v1(p_expected_user uuid,p_after
  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE payload jsonb; next_id text;
 BEGIN
- IF auth.uid() IS NULL OR auth.uid() IS DISTINCT FROM p_expected_user THEN RAISE EXCEPTION 'account mismatch' USING ERRCODE='42501';END IF;
+ IF NOT coalesce(public.ai_mobile_chat_cloud_authorized_v1(p_expected_user),false) THEN RAISE EXCEPTION 'account mismatch' USING ERRCODE='42501';END IF;
  IF p_after IS NOT NULL AND p_after !~ '^[A-Za-z0-9._:-]{1,128}$' THEN RAISE EXCEPTION 'invalid cursor' USING ERRCODE='22023';END IF;
  SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY s.id),'[]'::jsonb),max(s.id) INTO payload,next_id FROM (
   SELECT id,revision,deleted,payload,updated_at FROM public.ai_mobile_chat_records
@@ -137,7 +148,7 @@ CREATE FUNCTION public.ai_mobile_chat_cloud_list_v1(p_expected_user uuid,p_after
  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE payload jsonb; next_id text;
 BEGIN
- IF auth.uid() IS NULL OR auth.uid() IS DISTINCT FROM p_expected_user THEN RAISE EXCEPTION 'account mismatch' USING ERRCODE='42501';END IF;
+ IF NOT coalesce(public.ai_mobile_chat_cloud_authorized_v1(p_expected_user),false) THEN RAISE EXCEPTION 'account mismatch' USING ERRCODE='42501';END IF;
  IF p_after IS NOT NULL AND p_after !~ '^[A-Za-z0-9._:-]{1,128}$' THEN RAISE EXCEPTION 'invalid cursor' USING ERRCODE='22023';END IF;
  SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY s.id),'[]'::jsonb),max(s.id) INTO payload,next_id FROM (
   SELECT id,revision,deleted,payload,updated_at FROM public.ai_mobile_chat_records
