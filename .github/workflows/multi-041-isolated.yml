@@ -1,0 +1,55 @@
+name: Multi 0.4.1 isolated regression
+on:
+  push:
+    branches: [work/041-multi-server-20261227]
+permissions:
+  contents: read
+jobs:
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test tests/genapi-multi*.test.mjs tests/genapi-text-catalog.test.mjs tests/genapi.test.mjs tests/attachments.test.mjs tests/research.test.mjs
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno cache supabase/functions/genapi/index.ts
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: test
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare disposable roles
+        run: psql -v ON_ERROR_STOP=1 -c "create role anon; create role authenticated; create role service_role bypassrls; create schema auth; create table auth.users(id uuid primary key); insert into auth.users values ('00000000-0000-0000-0000-000000000001'),('00000000-0000-0000-0000-000000000011');"
+      - name: Apply exact baseline in isolated database
+        run: |
+          for f in supabase/migrations/20261227000[1-8]_multi_*.sql; do psql -v ON_ERROR_STOP=1 -f "$f"; done
+          psql -v ON_ERROR_STOP=1 -f tests/multi-owner-smoke.sql
+      - name: Apply proposed 0.4.1 schema (no production access)
+        run: psql -v ON_ERROR_STOP=1 -f supabase/drafts/041_multi_stabilization.sql
+      - name: Verify database permissions and transitions
+        run: |
+          psql -v ON_ERROR_STOP=1 -c "do \$\$ begin if exists(select 1 from pg_proc p where p.proname like 'multi_041_%' and (has_function_privilege('authenticated',p.oid,'execute') or has_function_privilege('anon',p.oid,'execute'))) then raise exception 'unexpected public execution';end if; if has_table_privilege('authenticated','public.multi_041_attempts','select') then raise exception 'attempt exposure';end if;end \$\$;"
+          psql -v ON_ERROR_STOP=1 -f tests/multi-041-smoke.sql

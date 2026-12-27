@@ -1,0 +1,176 @@
+// Owner-only v1 controls. No production deployment or paid test is implied.
+// The authenticated user id is supplied exclusively by the gateway's validated JWT.
+import {createMemoryStore} from "./multi-memory-store.mjs";
+import {selectMemory} from "./multi-memory.mjs";
+import {participantMessages} from "./multi-plan.mjs";
+const safeRef=v=>typeof v==="string"&&/^[A-Za-z0-9._:/-]{1,160}$/.test(v)?v:null;
+const allowed=(env,u)=>env("GENAPI_MULTI_OWNER_DIRECT")==="true"&&(env("GENAPI_MULTI_PILOT_USER_IDS")||"").split(",").map(x=>x.trim()).includes(u);
+export class MultiControlError extends Error {
+ constructor(code,status=409){super(code);this.code=code;this.status=status;}
+}
+const storageError=error=>{
+ const msg=String(error?.message||"");
+ if(/^(chat_scope|branch_scope|round_conflict|round_pending|invalid_chats)$/.test(msg))return new MultiControlError(msg,msg.includes("scope")?404:409);
+ return new MultiControlError("storage_unavailable",503);
+};
+export const roundMap=r=>r?{
+ id:r.id,userId:r.user_id,chatId:r.chat_id,branchId:r.branch_id,plan:r.plan,previous:r.previous,
+ replies:(r.replies||[]).map((v,i)=>({...v,index:Number.isInteger(v.index)?v.index:i})),
+ status:r.status,attemptId:r.attempt_id,reason:r.reason,steps:r.steps,currentIndex:r.step_cursor,
+ stopRequested:r.stop_requested===true,createdAt:r.created_at??null,updatedAt:r.updated_at
+}:null;
+export function publicRound(r){
+ const step=r.steps?.[r.currentIndex],failed=r.status==="stopped"&&step?.status==="failed";
+ return {id:r.id,chatId:r.chatId,branchId:r.branchId,participants:r.plan.participants,prompt:r.plan.prompt,
+ createdAt:r.createdAt,updatedAt:r.updatedAt,status:r.status,replies:r.replies,reason:r.reason??null,
+ steps:r.steps,currentIndex:r.currentIndex,stopRequested:r.stopRequested,
+ canResume:r.status==="stopped"&&r.reason==="owner_stopped",
+ canRetry:failed,canSkip:failed,canReconcile:r.status==="settlement_unknown"&&step?.status==="unknown"};
+}
+export function createOwnerRuntime041(client,env) {
+ const guard=u=>{if(!allowed(env,u))throw new MultiControlError("multi_denied",403);};
+ async function rpc(name,args){let result;try{result=await client.rpc(name,args);}catch{throw new MultiControlError("storage_unavailable",503);}if(result.error)throw storageError(result.error);return result.data;}
+ async function transition(id,user,action,result={},attempt=null){
+  guard(user);
+  const rows=await rpc("multi_041_step",{p_round:id,p_user:user,p_action:action,p_attempt:attempt,p_result:result});
+  return Array.isArray(rows)&&rows.length===1?roundMap(rows[0]):null;
+ }
+ const store={
+  load:(id,u)=>transition(id,u,"status"),
+  claim:async(id,u,index)=>transition(id,u,"claim",{index}),
+  sent:(id,u,attempt)=>transition(id,u,"sent",{},attempt),
+  finish:(id,u,attempt,result)=>transition(id,u,"finish",result,attempt),
+  fail:(id,u,attempt,unknown,details)=>transition(id,u,unknown?"unknown":"failed",details,attempt)
+ };
+ return {
+  controlsVersion:1,version:async()=>await rpc('multi_041_version',{})===1,store,memoryStore:createMemoryStore(client),authorize:async({round})=>allowed(env,round.userId),
+  async createRound({userId,chatId,branchId,roundId,plan}){
+   guard(userId);
+   await rpc("multi_041_create",{p_user:userId,p_chat:chatId,p_branch:branchId,p_round:roundId,p_plan:plan});
+   const round=await store.load(roundId,userId);
+   if(!round||round.chatId!==chatId||round.branchId!==branchId)throw new MultiControlError("round_scope_mismatch",404);
+   return round;
+  },
+  async listChats(userId,{query="",cursor=null,limit=20}={}){
+   guard(userId);
+   const rows=await rpc("multi_041_list",{p_user:userId,p_query:query,p_before:cursor?.updatedAt??null,p_chat:cursor?.chatId??null,p_branch:cursor?.branchId??null,p_pinned:cursor?.pinned??null,p_limit:limit+1});
+   if(!Array.isArray(rows))throw new MultiControlError("storage_unavailable",503);
+   const chats=rows.slice(0,limit),last=chats.at(-1);
+   return {chats,nextCursor:rows.length>limit&&last?{updatedAt:last.updated_at,chatId:last.chat_id,branchId:last.branch_id,pinned:last.pinned}:null};
+  },
+  async restoreMessages({userId,chatId,branchId,before=null}){
+   guard(userId);
+   const rows=await rpc("multi_041_restore",{p_user:userId,p_chat:chatId,p_branch:branchId,p_before:before,p_limit:21});
+   if(!Array.isArray(rows))throw new MultiControlError("storage_unavailable",503);
+   // Bound pages by both count and transport bytes; never truncate message content.
+   const messages=[];let bytes=0;
+   for(const row of rows.slice(0,20)){const cost=new TextEncoder().encode(JSON.stringify(row)).length;if(messages.length&&bytes+cost>420000)break;messages.push(row);bytes+=cost;}
+   return {messages,nextBefore:rows.length>messages.length?messages.at(-1)?.sequence_no??null:null};
+  },
+  async control({userId,roundId,action,expectedIndex}){
+   guard(userId);
+   const result=await transition(roundId,userId,action,Number.isInteger(expectedIndex)?{index:expectedIndex}:{});
+   if(result)return result;
+   // For stale controls, return authoritative state without accidentally applying it to next step.
+   const current=await store.load(roundId,userId);
+   if(!current)throw new MultiControlError("round_not_found",404);
+   if(Number.isInteger(expectedIndex)&&current.currentIndex!==expectedIndex)return current;
+   throw new MultiControlError("control_conflict");
+  },
+  async metadata({userId,chatId,action,title=null,pinned=null}){
+   guard(userId);if(await rpc("multi_041_metadata",{p_user:userId,p_chat:chatId,p_action:action,p_title:title,p_pinned:pinned})!==true)throw new MultiControlError("chat_not_found",404);
+   return {ok:true};
+  },
+  async deleteChats(userId,chatIds){
+   guard(userId);const n=await rpc("multi_041_delete",{p_user:userId,p_chats:chatIds});
+   if(!Number.isInteger(n))throw new MultiControlError("storage_unavailable",503);return {ok:true,deleted:n};
+  }
+ };
+}
+// Explicitly classify known no-answer rejections, not all HTTP errors. A provider charge
+// cannot be inferred merely from a rejection; only a deliberate user action may retry.
+const rejectedCodes=new Set([400,401,402,403,404,415,422,429]);
+const unknown=(reason,extras={})=>({ok:false,unknown:true,reason,...extras});
+const known=(reason,extras={})=>({ok:false,unknown:false,reason,...extras});
+const safeUsage=v=>{
+ if(!v||typeof v!=="object")return null;
+ const out={};for(const k of ["prompt_tokens","completion_tokens","total_tokens","input_tokens","output_tokens","cached_tokens"]){
+  const n=v[k];if(Number.isSafeInteger(n)&&n>=0)out[k]=n;
+ }
+ for(const k of ["prompt_tokens_details","completion_tokens_details"]){
+  if(v[k]&&typeof v[k]==="object"){
+   const de={};for(const x of ["cached_tokens","reasoning_tokens","audio_tokens"]){if(Number.isSafeInteger(v[k][x])&&v[k][x]>=0)de[x]=v[k][x];}
+   if(Object.keys(de).length)out[k]=de;
+  }
+ }
+ return Object.keys(out).length?out:null;
+};
+// Exact slug or exact known provider-qualified slug. Never accept a renamed model or
+// related variant (e.g. Terra Pro). Namespaces are fixed, not arbitrary.
+export function classifyReply(response, data, {modelId,slug,family}){
+ let providerRef=safeRef(typeof data?.request_id==="number"?String(data.request_id):data?.request_id)??safeRef(data?.id)??safeRef(response?.headers?.get?.("x-request-id"));
+ const httpStatus=response?.status;
+ const reportedModel=safeRef(data?.model);
+ if(!response?.ok){
+  const extras={providerRef,httpStatus,reportedModel};
+  const acceptedIndication=data?.request_id!=null||["processing","success","pending"].includes(data?.status);
+  return rejectedCodes.has(httpStatus)&&!acceptedIndication?known("provider_rejected",extras):unknown("provider_http_unknown",extras);
+ }
+ if(!data||typeof data!=="object")return unknown("invalid_provider_response",{providerRef,httpStatus});
+ if(reportedModel!==slug&&reportedModel!==family+"/"+slug)return unknown("model_mismatch",{providerRef,httpStatus,reportedModel});
+ if(!Array.isArray(data.choices)||data.choices.length!==1)return unknown("invalid_provider_response",{providerRef,httpStatus,reportedModel});
+ const m=data.choices[0]?.message;
+ if(!m||m.tool_calls!=null||m.function_call!=null)return unknown("invalid_provider_response",{providerRef,httpStatus,reportedModel});
+ const content=typeof m.content==="string"?m.content:Array.isArray(m.content)&&m.content.every(p=>p?.type==="text"&&typeof p.text==="string")?m.content.map(p=>p.text).join(""):null;
+ const text=content?.trim()?content:typeof m.refusal==="string"&&m.refusal.trim()?m.refusal:null;
+ if(!text||text.length>100000)return unknown("empty_or_oversized_reply",{providerRef,httpStatus,reportedModel});
+ return {ok:true,modelId,text,usage:safeUsage(data.usage),providerRef,httpStatus,reportedModel};
+}
+export async function callMultiProvider({fetcher,apiKey,modelId,slug,family,messages,length,transport}){
+ let response;
+ try{response=await transport(apiKey,{model:slug,messages,max_tokens:({short:512,medium:1024,long:2048})[length]??2048,stream:false},fetcher);}
+ catch(e){return unknown(e?.name==="TimeoutError"||e?.name==="AbortError"?"provider_timeout_unknown":"provider_network_unknown");}
+ // A JSON body is optional on errors; record HTTP status only, never raw body.
+ let data=null;
+ try{const raw=await response.text();if(raw.length>1500000)return unknown("oversized_provider_response",{httpStatus:response.status,providerRef:safeRef(response.headers?.get?.("x-request-id"))});data=JSON.parse(raw);}
+ catch{if(response.ok)return unknown("invalid_provider_response",{httpStatus:response.status,providerRef:safeRef(response.headers?.get?.("x-request-id"))});}
+ return classifyReply(response,data,{modelId,slug,family});
+}
+export async function advanceRound041({store,roundId,userId,expectedIndex,reply,authorize,memoryStore}){
+ let round=await store.load(roundId,userId);
+ if(!round)throw new MultiControlError("round_not_found",404);
+ if(round.status!=="ready"||Number.isInteger(expectedIndex)&&round.currentIndex!==expectedIndex)return round;
+ const i=round.currentIndex,p=round.plan.participants[i];
+ if(!p)throw new MultiControlError("invalid_round");
+ const claimed=await store.claim(roundId,userId,i);
+ if(!claimed)return await store.load(roundId,userId);
+ const attempt=claimed.attemptId;
+ const fail=async(ambiguous,details)=>await store.fail(roundId,userId,attempt,ambiguous,details)??await store.load(roundId,userId);
+ let messages;
+ try{
+  let memories=[];
+  if(memoryStore){
+   const scope={userId,chatId:round.chatId,branchId:round.branchId,participantId:p.modelId};
+   const query=[round.plan.prompt,...round.replies.map(r=>r.text)].join("\n");
+   const records=await memoryStore.loadAuthorized({...scope,query});
+   memories=selectMemory({...scope,query,records:round.plan.sharePreviousRounds===false?records.filter(r=>r.visibility==="private"&&r.participantId===p.modelId):records,maxChars:12000});
+  }
+  messages=participantMessages(round.plan,i,round.replies,round.previous??[],memories,true);
+ }catch(e){return await fail(false,{reason:e?.message==="context_limit"?"context_error":"context_preparation_failed"});}
+ try{if(!await authorize({round,participant:p,messages}))return await fail(false,{reason:"authorization_denied"});}
+ catch{return await fail(false,{reason:"authorization_unavailable"});}
+ // The transport can be called only after this durable transition; stop may race this,
+ // so a failed transition must never dispatch.
+ const dispatched=await store.sent(roundId,userId,attempt);
+ if(!dispatched)return await store.load(roundId,userId);
+ let response;
+ try{response=await reply({modelId:p.modelId,messages,length:p.length,attemptId:attempt});}
+ catch{return await fail(true,{reason:"provider_outcome_unknown"});}
+ if(!response?.ok)return await fail(response?.unknown!==false,{reason:response?.reason??"provider_outcome_unknown",httpStatus:response?.httpStatus,providerRef:response?.providerRef,reportedModel:response?.reportedModel});
+ if(response.modelId!==p.modelId||typeof response.text!=="string"||!response.text.trim())return await fail(true,{reason:"invalid_provider_response"});
+ // Persistence error must not trigger another provider call. Stale sent claim will
+ // transition to outcome unknown for manual investigation.
+ const {ok,...stored}=response;
+ stored.contextTruncated=messages.some(m=>m.content.includes('"truncated":true'));
+ return await store.finish(roundId,userId,attempt,stored)??await store.load(roundId,userId);
+}

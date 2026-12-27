@@ -7,9 +7,10 @@ import { groundedChat } from "../_shared/grounded-chat.mjs";
 import { createOwnerRuntime } from "./multi-owner-runtime.mjs";
 import { planRound } from "./multi-plan.mjs";
 import { advanceRound } from "./multi-runner.mjs";
+import { createOwnerRuntime041, advanceRound041, callMultiProvider, publicRound, MultiControlError } from "./multi-041.mjs";
 import { textCatalog, resolveTextModel, validPilotResponse } from "./text-catalog.mjs";
 class GatewayError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, code) { super(message); this.status = status; this.code = code; }
 }
 
 const MODELS = Object.freeze({
@@ -115,10 +116,10 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         try { validation = (await response.json()).errors_validation; } catch {}
         const known = ["callback_url", "prompt", "model", "width", "height", "enable_safey_checker", "videoUri", "promptText", "ratio", "text", "voice", "language_code", "turbo", "output_format", "messages", "attachments", "file"];
         const fields = validation && typeof validation === "object" ? Object.keys(validation).filter(name => known.includes(name)) : [];
-        throw new GatewayError(422, fields.length ? `GenAPI отклонил параметры: ${fields.join(", ")}. Проверь значения этих полей.` : "GenAPI отклонил параметры (HTTP 422). Проверь описание, исходный файл и настройки модели.");
+        throw new GatewayError(422, fields.length ? `GenAPI отклонил параметры: ${fields.join(", ")}. Проверь значения этих полей.` : "GenAPI отклонил параметры (HTTP 422). Проверь описание, исходный файл и настройки модели.","provider_validation");
       }
       const hints = { 401: "Проверь ключ GenAPI в Secrets Supabase.", 402: "Недостаточно средств на GenAPI.", 429: "GenAPI ограничил частоту запросов. Подожди перед новой попыткой." };
-      throw new GatewayError(response.status === 429 ? 429 : 502, hints[response.status] || `GenAPI отклонил запрос (HTTP ${response.status}). Проверь модель и параметры.`);
+      throw new GatewayError([402,429].includes(response.status)?response.status:502,hints[response.status]||`GenAPI отклонил запрос (HTTP ${response.status}). Проверь модель и параметры.`,({401:"provider_auth",402:"provider_balance",429:"provider_rate_limit"})[response.status]??"provider_error");
     }
     return await response.json();
   }
@@ -141,17 +142,86 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       if (request.method !== "POST") throw new GatewayError(405, "Используй POST.");
       const { user, authorization, supabaseUrl, supabaseKey } = await authenticatedUser(request, env, fetcher);
       const raw = await request.text();
-      if (encoder.encode(raw).length > 128000) throw new GatewayError(413, "Слишком большой запрос.");
+      const bodyBytes=encoder.encode(raw).length;
+      if (bodyBytes > 1600000) throw new GatewayError(413, "Слишком большой запрос.");
       let body;
       try { body = JSON.parse(raw); } catch { throw new GatewayError(400, "Некорректный JSON."); }
       if (!body || typeof body !== "object" || Array.isArray(body)) throw new GatewayError(400, "Некорректный запрос.");
+      if(bodyBytes>128000&&body.action!=="multi-create")throw new GatewayError(413,"Слишком большой запрос.");
       const apiKey = env("GENAPI_API_KEY");
       if (!apiKey) throw new GatewayError(503, "В Secrets Supabase отсутствует GENAPI_API_KEY.");
       if (body.action === "health") return json(200, { ready: true, models: MODELS, capabilities: CAPABILITIES });
       if (body.action === "catalog") return json(200, textCatalog(env, user.id));
       if (body.action === "multi-capabilities") {
-        const enabled=csv(env("GENAPI_MULTI_PILOT_USER_IDS")).includes(user.id)&&env("GENAPI_MULTI_OWNER_DIRECT")==="true"&&!!multiRuntime?.createRound;
-        return json(200,{enabled,mode:enabled?"owner_direct":"disabled",historyModes:[100,200,500],maxParticipants:15});
+        let enabled=csv(env("GENAPI_MULTI_PILOT_USER_IDS")).includes(user.id)&&env("GENAPI_MULTI_OWNER_DIRECT")==="true"&&!!multiRuntime?.createRound;
+        let controlsVersion=0;
+        if(enabled&&multiRuntime.controlsVersion===1){try{if(await multiRuntime.version())controlsVersion=1;else enabled=false;}catch{enabled=false;}}
+        return json(200,{enabled,mode:enabled?"owner_direct":"disabled",historyModes:[100,200,500],maxParticipants:15,controlsVersion});
+      }
+      // New version only on the owner-only pilot and after the reviewed 041 schema.
+      // Old handlers remain below for injected legacy runtime regression tests.
+      if(multiRuntime?.controlsVersion===1&&typeof body.action==="string"&&body.action.startsWith("multi-")){
+        if(!csv(env("GENAPI_MULTI_PILOT_USER_IDS")).includes(user.id)||env("GENAPI_MULTI_OWNER_DIRECT")!=="true")throw new GatewayError(403,"Мульти-ИИ пока недоступен.");
+        const uuid=v=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+        const indexOk=v=>v==null||Number.isInteger(v)&&v>=0&&v<=15;
+        if(body.action==="multi-list"){
+          const query=body.query??"", cursor=body.cursor??null;
+          if(typeof query!=="string"||query.length>120||cursor!==null&&(!uuid(cursor?.chatId)||!uuid(cursor?.branchId)||typeof cursor?.pinned!=="boolean"||typeof cursor?.updatedAt!=="string"||!Number.isFinite(Date.parse(cursor.updatedAt))))throw new GatewayError(400,"Некорректный курсор истории.");
+          return json(200,await multiRuntime.listChats(user.id,{query,cursor}));
+        }
+        if(body.action==="multi-restore"){
+          if(!uuid(body.chatId)||!uuid(body.branchId)||(body.before!=null&&(!Number.isSafeInteger(body.before)||body.before<0)))throw new GatewayError(400,"Некорректный запрос истории.");
+          return json(200,await multiRuntime.restoreMessages({userId:user.id,chatId:body.chatId,branchId:body.branchId,before:body.before??null}));
+        }
+        if(body.action==="multi-create"){
+          if(![body.chatId,body.branchId,body.roundId].every(uuid))throw new GatewayError(400,"Некорректные идентификаторы обсуждения.");
+          let plan;try{plan=planRound(body,env,user.id);}catch{throw new GatewayError(400,"Некорректные настройки обсуждения.");}
+          return json(200,publicRound(await multiRuntime.createRound({userId:user.id,chatId:body.chatId,branchId:body.branchId,roundId:body.roundId,plan})));
+        }
+        if(body.action==="multi-rename"||body.action==="multi-pin"){
+          if(!uuid(body.chatId)||body.action==="multi-rename"&&(typeof body.title!=="string"||!body.title.trim()||body.title.length>120)||body.action==="multi-pin"&&typeof body.pinned!=="boolean")throw new GatewayError(400,"Некорректные параметры чата.");
+          return json(200,await multiRuntime.metadata({userId:user.id,chatId:body.chatId,action:body.action.slice(6),title:body.title??null,pinned:body.pinned??null}));
+        }
+        if(body.action==="multi-delete"){
+          const all=body.all===true||body.allHistory===true;
+          if(body.confirmed!==true||all&&body.chatIds!=null||!all&&(!Array.isArray(body.chatIds)||body.chatIds.length<1||body.chatIds.length>100||!body.chatIds.every(uuid)||new Set(body.chatIds).size!==body.chatIds.length))throw new GatewayError(400,"Требуется подтверждение удаления.");
+          return json(200,await multiRuntime.deleteChats(user.id,all?null:body.chatIds));
+        }
+        if(!uuid(body.roundId)||!indexOk(body.expectedIndex))throw new GatewayError(400,"Некорректный раунд.");
+        if(body.action==="multi-status"){
+          const round=await multiRuntime.store.load(body.roundId,user.id);
+          if(!round)throw new MultiControlError("round_not_found",404);
+          return json(200,publicRound(round));
+        }
+        if(["multi-stop","multi-resume","multi-skip","multi-retry","multi-reconcile"].includes(body.action)){
+          if(body.action==="multi-reconcile"&&(body.decision!=="skip_unknown"||body.confirmed!==true)||body.action==="multi-retry"&&body.confirmed!==true)throw new GatewayError(400,"Требуется явное подтверждение.");
+          return json(200,publicRound(await multiRuntime.control({userId:user.id,roundId:body.roundId,action:body.action.slice(6),expectedIndex:body.expectedIndex})));
+        }
+        if(body.action==="multi-advance"){
+          const minute=Math.floor(now()/60000);
+          if(windows.size>1000)for(const [id,w] of windows)if(w.minute!==minute)windows.delete(id);
+          const window=windows.get(user.id)||{minute,count:0};
+          if(window.minute!==minute){window.minute=minute;window.count=0;}
+          if(window.count>=15||(inFlight.get(user.id)||0)>=3)throw new GatewayError(429,"Слишком много запросов. Попробуй через минуту.");
+          window.count++;windows.set(user.id,window);inFlight.set(user.id,(inFlight.get(user.id)||0)+1);runningUser=user.id;
+          const {store,memoryStore,authorize}=multiRuntime;
+          const selected=modelId=>resolveTextModel(modelId,env,user.id);
+          const result=await advanceRound041({store,memoryStore,roundId:body.roundId,userId:user.id,expectedIndex:body.expectedIndex,
+            authorize:async params=>{const model=selected(params.participant.modelId);return !!model&&!model.unavailable&&model.id===params.participant.modelId&&await authorize(params);},
+            reply:async({modelId,messages,length})=>{
+              const model=selected(modelId);
+              if(!model||model.unavailable||model.id!==modelId)return {ok:false,unknown:true,reason:"model_unavailable_after_claim"};
+              // The v2 planner already validates bounded role/content. Validate again without trimming serialized JSON chunks.
+              if(messages.length>40||messages.some(m=>m.role!=="user"||typeof m.content!=="string"||!m.content.trim()||m.content.length>12000)||messages.reduce((n,m)=>n+m.content.length,0)>60000)throw new Error("context_limit");
+              const slug=model.alias?MODELS[model.alias]:model.route;
+              const family=textCatalog(env,user.id).models.find(m=>m.id===modelId)?.family;
+              if(!family)return {ok:false,unknown:true,reason:"model_unavailable_after_claim"};
+              return await callMultiProvider({fetcher,apiKey,modelId,slug,family,messages,length,transport:postGenapiChat});
+            }
+          });
+          return json(200,publicRound(result));
+        }
+        throw new GatewayError(400,"Неизвестное действие.");
       }
       if (body.action === "multi-list" || body.action === "multi-restore") {
         if (!csv(env("GENAPI_MULTI_PILOT_USER_IDS")).includes(user.id)||env("GENAPI_MULTI_OWNER_DIRECT")!=="true"||!multiRuntime) throw new GatewayError(403,"Мульти-ИИ пока недоступен.");
@@ -255,7 +325,8 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       if (!/^\d+$/.test(String(requestId))) throw new GatewayError(502, "GenAPI не вернул ID задачи. Проверь личный кабинет перед повторной отправкой.");
       return json(200, { requestId, ticket: await ticket(apiKey, user.id, requestId, body.model), model: body.model });
     } catch (error) {
-      if (error instanceof GatewayError || error instanceof AuthError) return json(error.status, { error: error.message });
+      if(error instanceof MultiControlError)return json(error.status,{error:"Операция Мульти-ИИ не завершена. Проверь состояние раунда.",code:error.code});
+      if (error instanceof GatewayError || error instanceof AuthError) return json(error.status, { error: error.message,...(error.code?{code:error.code}:{}) });
       if (["TimeoutError", "AbortError"].includes(error?.name)) return json(504, { error: "Время ожидания истекло. Задача могла быть принята GenAPI; проверь кабинет перед повтором." });
       return json(502, { error: "Не удалось выполнить запрос. Проверь подключение и кабинет GenAPI перед повтором." });
     } finally {
@@ -270,7 +341,7 @@ if (typeof Deno !== "undefined") {
   if(env("GENAPI_MULTI_OWNER_DIRECT")==="true"&&env("SUPABASE_URL")&&env("SUPABASE_SERVICE_ROLE_KEY")){
     const {createClient}=await import("npm:@supabase/supabase-js@2.49.4");
     const client=createClient(env("SUPABASE_URL"),env("SUPABASE_SERVICE_ROLE_KEY"),{auth:{persistSession:false,autoRefreshToken:false}});
-    multiRuntime=createOwnerRuntime(client,env);
+    multiRuntime=createOwnerRuntime041(client,env);
   }
   Deno.serve(createHandler({env,multiRuntime}));
 }
