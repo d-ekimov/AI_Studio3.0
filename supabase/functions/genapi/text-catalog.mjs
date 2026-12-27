@@ -16,7 +16,7 @@ const records = Object.freeze([
   { id: "grok-4-7", family: "grok", name: "Grok 4.7", contextTokens: 500000, maxOutputTokens: 500000, route: "grok-4-7" },
   { id: "grok-4-1", family: "grok", name: "Grok 4.1", contextTokens: null, maxOutputTokens: 32000, route: "grok-4.1-fast-reasoning" },
   { id: "grok-4", family: "grok", name: "Grok 4", contextTokens: 131072, maxOutputTokens: null, route: "grok-4" },
-  { id: "grok-3", family: "grok", name: "Grok 3", contextTokens: 131072, maxOutputTokens: null, blockedReason: "provider_model_unlisted" },
+  { id: "grok-3", family: "grok", name: "Grok 3", contextTokens: 131072, maxOutputTokens: null },
 ].map(Object.freeze));
 
 function enabled(entry, env, userId) {
@@ -31,7 +31,7 @@ export function textCatalog(env, userId) {
     const { id, family, name, contextTokens, maxOutputTokens } = entry;
     const available = !!entry.legacy || enabled(entry, env, userId);
     return { id, family, name, contextTokens, maxOutputTokens, available,
-      reason: available ? null : entry.blockedReason ?? (entry.route ? "pilot_disabled" : "unverified_route"),
+      reason: available ? null : entry.route ? "pilot_disabled" : "unverified_route",
       pricing: null };
   }) };
 }
