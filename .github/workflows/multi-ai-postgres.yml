@@ -32,5 +32,8 @@ jobs:
           done
       - name: Verify restricted access
         run: |
-          psql -v ON_ERROR_STOP=1 -c "select case when has_function_privilege('authenticated','public.multi_list_chats(uuid)','EXECUTE') then 1/0 else 1 end;"
+          psql -v ON_ERROR_STOP=1 -c "do \$\$ begin if has_function_privilege('authenticated','public.multi_list_chats(uuid)','EXECUTE') then raise exception 'unexpected access'; end if; end \$\$;"
           psql -v ON_ERROR_STOP=1 -c "set role service_role; select * from public.multi_list_chats('00000000-0000-0000-0000-000000000001');"
+
+      - name: Exercise sequential round and history
+        run: psql -v ON_ERROR_STOP=1 -f tests/multi-owner-smoke.sql
