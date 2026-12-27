@@ -7,7 +7,7 @@ import { groundedChat } from "../_shared/grounded-chat.mjs";
 import { createOwnerRuntime } from "./multi-owner-runtime.mjs";
 import { planRound } from "./multi-plan.mjs";
 import { advanceRound } from "./multi-runner.mjs";
-import { createOwnerRuntime041, advanceRound041, callMultiProvider, publicRound, MultiControlError } from "./multi-041.mjs";
+import { createOwnerRuntime041, advanceRound041, callMultiProvider, chatCompletionLimit, publicRound, MultiControlError } from "./multi-041.mjs";
 import { createMediaTaskStore, mediaTaskAction } from "./media-task-runtime.mjs";
 import { MediaV2Error } from "./media-v2.mjs";
 import { textCatalog, resolveTextModel, validPilotResponse } from "./text-catalog.mjs";
@@ -271,7 +271,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
             const model=resolveTextModel(modelId,env,user.id);
             if(!model||model.unavailable||model.id!==modelId)throw new Error("invalid_model");
             const slug=model.alias?MODELS[model.alias]:model.route;
-            const result=await provider("chat",apiKey,{model:slug,messages:validateMessages(messages),max_tokens:({short:512,medium:1024,long:2048})[length]??2048,stream:false});
+            const result=await provider("chat",apiKey,{model:slug,messages:validateMessages(messages),...chatCompletionLimit(modelId,({short:512,medium:1024,long:2048})[length]??2048),stream:false});
             if(!model.alias&&!validPilotResponse(result,slug))throw new Error("invalid_reply");
             const value=result.choices?.[0]?.message?.content;
             return {modelId,text:typeof value==="string"?value:Array.isArray(value)?value.map(p=>p?.text||"").join(""):"",usage:result.usage??null};
@@ -298,7 +298,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         if (!textModel.alias && (body.researchId !== undefined || body.answerRequestId !== undefined || messages.some(message => message.attachments?.length))) {
           throw new GatewayError(400, "Для этой текстовой модели пока доступны только сообщения без вложений и поиска.");
         }
-        payload = { model: slug, messages, max_tokens: 2048, stream: false };
+        payload = { model: slug, messages, ...chatCompletionLimit(textModel.id,2048), stream: false };
       } else {
         if (typeof body.model !== "string" || !["image", "video", "audio"].includes(body.model)) throw new GatewayError(400, "Неизвестная медиа-модель.");
         slug = MODELS[body.model];
