@@ -164,3 +164,11 @@ test("signed 0.4.0 status and advance cannot misread or dispatch a round with sk
  const compatible={...state,currentIndex:1,replies:[replies[0]],steps:[{status:"completed"},{status:"waiting"}]};
  assert.deepEqual(publicRoundForClient(compatible,true).replies,[replies[0]]);
 });
+
+test("Nano Multi-ИИ uses exact proxy model and cap, rejects Mini and retired Grok",async()=>{
+ const messages=[{role:"user",content:"synthetic"}],calls=[];
+ const scope={modelId:"gpt-4-1-nano",slug:"gpt-4.1-nano",family:"openai",messages,length:"short"};
+ const reply=await callMultiProvider({...scope,transport:async(_key,payload)=>{calls.push(payload);return new Response(JSON.stringify({model:"openai/gpt-4.1-nano",choices:[{message:{content:"synthetic reply"}}]}),{status:200});}});
+ assert.equal(reply.ok,true);assert.equal(reply.modelId,scope.modelId);assert.deepEqual(calls,[{model:scope.slug,messages,max_tokens:512,stream:false}]);
+ for(const model of ["gpt-4.1-mini","grok-3-beta"])assert.equal(classifyReply(new Response("{}",{status:200}),{model,choices:[{message:{content:"wrong"}}]},scope).reason,"model_mismatch");
+});
