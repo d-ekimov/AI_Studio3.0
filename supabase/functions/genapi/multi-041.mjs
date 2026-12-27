@@ -3,6 +3,7 @@
 import {createMemoryStore} from "./multi-memory-store.mjs";
 import {selectMemory} from "./multi-memory.mjs";
 import {participantMessages} from "./multi-plan.mjs";
+import {correctedModelMatches} from "./text-catalog.mjs";
 const safeRef=v=>typeof v==="string"&&/^[A-Za-z0-9._:/-]{1,160}$/.test(v)?v:null;
 const allowed=(env,u)=>env("GENAPI_MULTI_OWNER_DIRECT")==="true"&&(env("GENAPI_MULTI_PILOT_USER_IDS")||"").split(",").map(x=>x.trim()).includes(u);
 export class MultiControlError extends Error {
@@ -93,11 +94,11 @@ export function createOwnerRuntime041(client,env) {
 const rejectedCodes=new Set([400,401,402,403,404,415,422,429]);
 const unknown=(reason,extras={})=>({ok:false,unknown:true,reason,...extras});
 const known=(reason,extras={})=>({ok:false,unknown:false,reason,...extras});
-// Terra is a reasoning-capable OpenAI model on the OpenAI-compatible GenAPI route.
-// Keep the exact selected model/variant and bounded cap; do not send both fields.
+// GenAPI's current model cards use max_tokens. Keep the existing server cap;
+// never remove it or send a second provider call as a fallback.
 export function chatCompletionLimit(modelId,limit){
  if(!Number.isSafeInteger(limit)||limit<1||limit>2048)throw new Error("invalid_completion_limit");
- return modelId==="gpt-5-6-terra"?{max_completion_tokens:limit}:{max_tokens:limit};
+ return {max_tokens:limit};
 }
 // Never persist upstream text, arbitrary codes, request bodies, or prompt excerpts.
 // Only fixed categories from known validation parameters/statuses are retained.
@@ -106,11 +107,14 @@ function rejectionReason(httpStatus,data){
  const param=typeof e?.param==="string"?e.param:typeof data?.param==="string"?data.param:"";
  const code=typeof e?.code==="string"?e.code:typeof data?.code==="string"?data.code:"";
  const msg=typeof e?.message==="string"?e.message.slice(0,1200):typeof data?.message==="string"?data.message.slice(0,1200):typeof e==="string"?e.slice(0,1200):"";
+ const validation=data?.errors_validation??data?.errors;
+ const fields=validation&&typeof validation==="object"&&!Array.isArray(validation)?Object.keys(validation).slice(0,100):[];
+ const fieldMatches=name=>param===name||fields.includes(name)||fields.some(k=>k.startsWith(name+"."));
  if(httpStatus===400||httpStatus===422){
-  if(param==="max_tokens"||(/unsupported parameter|not supported|deprecated|use instead/i.test(msg)&&/(?:^|[^a-z_])max_tokens(?:[^a-z_]|$)/i.test(msg)))return "provider_unsupported_max_tokens";
-  if(param==="max_completion_tokens"||(/unsupported parameter|not supported|invalid/i.test(msg)&&/(?:^|[^a-z_])max_completion_tokens(?:[^a-z_]|$)/i.test(msg)))return "provider_completion_limit_rejected";
-  if(param==="model"||["model_not_found","invalid_model","unsupported_model"].includes(code))return "provider_model_rejected";
-  if(param==="messages"||param.startsWith("messages["))return "provider_messages_rejected";
+  if(fieldMatches("max_tokens")||(/unsupported parameter|not supported|deprecated|use instead/i.test(msg)&&/(?:^|[^a-z_])max_tokens(?:[^a-z_]|$)/i.test(msg)))return "provider_unsupported_max_tokens";
+  if(fieldMatches("max_completion_tokens")||(/unsupported parameter|not supported|invalid/i.test(msg)&&/(?:^|[^a-z_])max_completion_tokens(?:[^a-z_]|$)/i.test(msg)))return "provider_completion_limit_rejected";
+  if(fieldMatches("model")||["model_not_found","invalid_model","unsupported_model"].includes(code)||/(?:model|модель).{0,80}(?:not found|does not exist|not supported|не найден|не поддерживается)/i.test(msg))return "provider_model_rejected";
+  if(fieldMatches("messages")||param.startsWith("messages["))return "provider_messages_rejected";
  }
  if(httpStatus===402||["insufficient_quota","insufficient_balance"].includes(code))return "provider_quota_rejected";
  if(httpStatus===401||httpStatus===403)return "provider_auth_rejected";
@@ -142,7 +146,7 @@ export function classifyReply(response, data, {modelId,slug,family}){
   return rejectedCodes.has(httpStatus)&&!acceptedIndication?known(rejectionReason(httpStatus,data),extras):unknown("provider_http_unknown",extras);
  }
  if(!data||typeof data!=="object")return unknown("invalid_provider_response",{providerRef,httpStatus});
- if(reportedModel!==slug&&reportedModel!==family+"/"+slug)return unknown("model_mismatch",{providerRef,httpStatus,reportedModel});
+ if(reportedModel!==slug&&reportedModel!==family+"/"+slug&&!correctedModelMatches(reportedModel,slug,family))return unknown("model_mismatch",{providerRef,httpStatus,reportedModel});
  if(!Array.isArray(data.choices)||data.choices.length!==1)return unknown("invalid_provider_response",{providerRef,httpStatus,reportedModel});
  const m=data.choices[0]?.message;
  if(!m||m.tool_calls!=null||m.function_call!=null)return unknown("invalid_provider_response",{providerRef,httpStatus,reportedModel});
