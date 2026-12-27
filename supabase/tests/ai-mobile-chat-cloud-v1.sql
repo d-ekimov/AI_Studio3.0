@@ -48,13 +48,13 @@ BEGIN
  IF public.ai_mobile_chat_cloud_prepare_delete_v1(a,'mapped-local',0,true)->>'status'<>'ready' THEN RAISE EXCEPTION 'mapped prepare';END IF;
  IF public.ai_mobile_chat_cloud_write_v1(a,'mapped-local',1,NULL,true,true)->>'status'<>'saved' THEN RAISE EXCEPTION 'mapped delete';END IF;
  IF EXISTS(SELECT 1 FROM public.ai_chats WHERE id='55555555-5555-4555-8555-555555555555') THEN RAISE EXCEPTION 'legacy linked chat remains';END IF;
-END;$;
+END;$$;
 -- Simulate the official storage API successfully deleting the last owned object.
 RESET ROLE;
 DELETE FROM storage.objects WHERE name='11111111-1111-4111-8111-111111111111/chat/33333333-3333-4333-8333-333333333333/44444444-4444-4444-8444-444444444444.txt';
 SET LOCAL ROLE authenticated;
-DO $ BEGIN
+DO $$ BEGIN
  IF public.ai_mobile_chat_cloud_write_v1('11111111-1111-4111-8111-111111111111','33333333-3333-4333-8333-333333333333',1,NULL,true,true)->>'status'<>'saved' THEN RAISE EXCEPTION 'finish after storage removal';END IF;
  IF EXISTS(SELECT 1 FROM public.ai_chats WHERE id='33333333-3333-4333-8333-333333333333') THEN RAISE EXCEPTION 'attachment legacy chat remains';END IF;
-END;$;
+END;$$;
 ROLLBACK;
