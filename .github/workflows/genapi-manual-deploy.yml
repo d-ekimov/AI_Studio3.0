@@ -1,0 +1,35 @@
+name: GenAPI manual deployment
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Deploy genapi (unchecked = read-only preflight)"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: genapi-manual-deploy
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Check project access
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          test -n "$PROJECT_REF"
+          supabase functions list --project-ref "$PROJECT_REF"
+      - name: Deploy only genapi
+        if: inputs.deploy && github.ref_name == 'work/multi-coordinator-draft-20261227'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          supabase functions deploy genapi --project-ref "$PROJECT_REF" --use-api
