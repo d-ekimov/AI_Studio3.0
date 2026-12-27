@@ -96,10 +96,10 @@ async function verify(secret,owner,id,input,value,now){
 }
 function safeUrls(result){
  const raw=result.result??result.output??[];
- return [...new Set((Array.isArray(raw)?raw:[raw]).map(x=>typeof x==="string"?x:x?.url).filter(v=>{
+ return (Array.isArray(raw)?raw:[raw]).map(x=>typeof x==="string"?x:x?.url).filter(v=>{
    if(typeof v!=="string"||v.length>8192||/[\s\\]/.test(v))return false;
    try{const u=new URL(v);return u.protocol==="https:"&&["api.gen-api.ru","gen-api.storage.yandexcloud.net"].includes(u.hostname)&&!u.username&&!u.password&&!u.port&&!u.hash&&u.pathname!=="/";}catch{return false;}
- }))].slice(0,8);
+ }).slice(0,8);
 }
 const lifecycle=new Set(["dispatching","processing","unknown","success","error","result_unavailable","archived_unknown"]);
 const cleanCost=(data)=>{
@@ -116,7 +116,7 @@ export function createMediaTaskStore(client){
  const read=async(request)=>{const {data,error}=await request;if(error)bad(503,"Хранилище задач недоступно.");return data;};
  return {
    get:(owner,id)=>read(client.from("media_generation_tasks").select("*").eq("user_id",owner).eq("id",id).maybeSingle()),
-   list:async(owner,before)=>{let q=client.from("media_generation_tasks").select("*").eq("user_id",owner).eq("archived",false).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(100);
+   list:async(owner,before)=>{let q=client.from("media_generation_tasks").select("*").eq("user_id",owner).eq("archived",false).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(5);
       if(before)q=q.lt("created_at",before);return read(q);},
    async claim(owner,id,request,digest){
     const row=await read(client.rpc("media_task_claim",{p_user:owner,p_id:id,p_kind:request.kind,p_model:request.input.slug,p_mode:request.input.mode,p_prompt:request.prompt,p_fingerprint:digest}));
@@ -135,12 +135,14 @@ export async function mediaTaskAction({body,userId,env,store,provider,secret,now
  if(action==="media-task-list"){
    if(!allFields(body,["action","before"])||body.before!==undefined&&(typeof body.before!=="string"||!Number.isFinite(Date.parse(body.before))))bad(400,"Некорректная страница.");
    const rows=await store.list(userId,body.before);
-   return {jobs:rows.map(r=>safeRow(r,now)),nextBefore:rows.length===100?rows.at(-1).created_at:null};
+   return {jobs:rows.map(r=>safeRow(r,now)),nextBefore:rows.length===5?rows.at(-1).created_at:null};
  }
  if(typeof body.id!=="string"||!idRE.test(body.id))bad(400,"Некорректный идентификатор задачи.");
  const existing=await store.get(userId,body.id);
  if(action==="media-task-archive"){
-   if(!existing||!allFields(body,["action","id","reviewed"])||body.reviewed!==undefined&&typeof body.reviewed!=="boolean")bad(400,"Некорректный запрос.");
+   if(!allFields(body,["action","id","reviewed"])||body.reviewed!==undefined&&typeof body.reviewed!=="boolean")bad(400,"Некорректный запрос.");
+   if(!existing)bad(404,"Задача не найдена.");
+   if(existing.archived)return {id:body.id,archived:true};
    if(!await store.archive(userId,body.id,body.reviewed===true))bad(409,"Нельзя удалить выполняющуюся или непроверенную задачу.");
    return {id:body.id,archived:true};
  }
