@@ -288,7 +288,13 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
         if (failed) throw new GatewayError(502, "GenAPI не выполнил задачу. Проверь её статус в личном кабинете GenAPI.");
         return json(200, { requestId: job.requestId, model: job.model, status: result.status === "success" ? "success" : "processing", urls: result.status === "success" ? outputUrls(result) : [] });
       }
-      // Once quote-bound media tasks are enabled, the legacy generation action must not bypass\n      // the owner-only allowlist, selected price ceiling or durable duplicate claim.\n      // Legacy status tickets remain read-only and supported above.\n      if (body.action === "media" && env("GENAPI_MEDIA_TASKS_ENABLED") === "true") {\n        throw new GatewayError(409, "Обновите приложение до 0.4.1 для запуска медиа-задач с подтверждением цены.", "media_task_required");\n      }\n      if (!["chat", "media"].includes(body.action)) throw new GatewayError(400, "Неизвестное действие.");
+      // Once quote-bound media tasks are enabled, the legacy generation action must not bypass
+      // the owner-only allowlist, selected price ceiling or durable duplicate claim.
+      // Legacy status tickets remain read-only and supported above.
+      if (body.action === "media" && env("GENAPI_MEDIA_TASKS_ENABLED") === "true") {
+        throw new GatewayError(409, "Обновите приложение до 0.4.1 для запуска медиа-задач с подтверждением цены.", "media_task_required");
+      }
+      if (!["chat", "media"].includes(body.action)) throw new GatewayError(400, "Неизвестное действие.");
       let slug, textModel, payload;
       if (body.action === "chat") {
         textModel = resolveTextModel(body.model, env, user.id);
