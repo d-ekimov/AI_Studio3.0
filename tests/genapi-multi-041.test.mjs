@@ -80,3 +80,43 @@ test("first model technical rejection does not fabricate a reply",async()=>{
  const x=fixture();let calls=0;const run={...x,roundId:"r",userId:"u",expectedIndex:0,authorize:async()=>true,reply:async()=>{calls++;return {ok:false,unknown:false,reason:"provider_rejected",httpStatus:422};}};
  await advanceRound041(run);await advanceRound041(run);assert.equal(calls,1);assert.equal(x.state.replies.length,0);assert.equal(x.state.status,"stopped");
 });
+
+test("real gateway action contract: owner gate, Terra sequence, stale advance, capability and controls",async()=>{
+ const {createHandler}=await import("../supabase/functions/genapi/index.ts");
+ const ids=["gpt-4-1-mini","gpt-5-6-terra"],r="00000000-0000-0000-0000-000000000001",c="00000000-0000-0000-0000-000000000002",b="00000000-0000-0000-0000-000000000003";
+ const values={GENAPI_API_KEY:"fake-key",GENAPI_ALLOWED_USER_IDS:"owner,guest",GENAPI_ALLOWED_ORIGINS:"https://studio.example",SUPABASE_URL:"https://project.supabase.co",SUPABASE_ANON_KEY:"test-pub",GENAPI_MULTI_OWNER_DIRECT:"true",GENAPI_MULTI_PILOT_USER_IDS:"owner",GENAPI_TEXT_PILOT_USER_IDS:"owner",GENAPI_TEXT_PILOT_MODELS:ids.join(",")};
+ let state,receipt,user="owner",calls=[],schemaReady=true;
+ const store={load:async()=>state,claim:async(_id,u,index)=>{
+   assert.equal(u,"owner");if(state.status!=="ready"||state.currentIndex!==index)return null;state.status="claimed";state.attemptId="a-"+index;return {...state};
+ },sent:async()=>state,receive:async(_r,_u,_a,result)=>{receipt=result;return state;},finish:async()=>{
+   state.replies.push({...receipt,index:state.currentIndex});state.currentIndex++;state.status=state.currentIndex===ids.length?"completed":"ready";return state;
+ },fail:async()=>{throw new Error("unexpected failure");}};
+ const runtime={controlsVersion:1,version:async()=>schemaReady,store,authorize:async()=>true,
+ createRound:async({userId,chatId,branchId,roundId,plan})=>state={id:roundId,userId,chatId,branchId,plan,previous:[],status:"ready",currentIndex:0,replies:[]},
+ listChats:async(u)=>{assert.equal(u,"owner");return {chats:[],nextCursor:null};},
+ restoreMessages:async()=>({messages:[],nextBefore:null}),
+ metadata:async()=>({ok:true}),
+ deleteChats:async(_u,chatIds)=>{assert.equal(chatIds,null);return {ok:true,deleted:0};},
+ control:async()=>state
+ };
+ const handler=createHandler({env:k=>values[k],multiRuntime:runtime,now:()=>1000,fetcher:async(url,init)=>{
+   if(url.endsWith("/auth/v1/user"))return Response.json({id:user,factors:[]});
+   assert.equal(url,"https://proxy.gen-api.ru/v1/chat/completions");const input=JSON.parse(init.body);calls.push(input);
+   return Response.json({model:input.model==="gpt-5.6-terra"?"openai/"+input.model:input.model,choices:[{message:{content:input.model==="gpt-4.1-mini"?"first genuine answer":"terra genuine answer"}}],usage:{total_tokens:5}});
+ }});
+ const request=async(body)=>{const res=await handler(new Request("https://project.supabase.co/functions/v1/genapi",{method:"POST",headers:{authorization:"Bearer a.b.c","content-type":"application/json"},body:JSON.stringify(body)}));return {status:res.status,data:await res.json()};};
+ assert.equal((await request({action:"multi-capabilities"})).data.controlsVersion,1);
+ schemaReady=false;assert.equal((await request({action:"multi-capabilities"})).data.enabled,false);schemaReady=true;
+ user="guest";assert.equal((await request({action:"multi-list"})).status,403);user="owner";
+ let created=await request({action:"multi-create",chatId:c,branchId:b,roundId:r,prompt:"synthetic",participants:ids.map(modelId=>({modelId,name:modelId,length:"short"}))});
+ assert.equal(created.status,200);assert.equal(calls.length,0);
+ let first=await request({action:"multi-advance",roundId:r,expectedIndex:0});assert.equal(first.status,200);assert.equal(first.data.currentIndex,1);assert.equal(calls.length,1);
+ await request({action:"multi-advance",roundId:r,expectedIndex:0});assert.equal(calls.length,1);
+ let last=await request({action:"multi-advance",roundId:r,expectedIndex:1});assert.equal(last.status,200);assert.equal(last.data.status,"completed");assert.deepEqual(last.data.replies.map(r=>r.modelId),ids);assert.equal(calls.length,2);
+ assert.ok(calls[1].messages.map(m=>m.content).join("").includes("first genuine answer"));
+ assert.equal((await request({action:"multi-status",roundId:r})).data.status,"completed");assert.equal(calls.length,2);
+ assert.equal((await request({action:"multi-reconcile",roundId:r,decision:"skip_unknown"})).status,400);
+ assert.equal((await request({action:"multi-delete",all:true})).status,400);
+ assert.deepEqual((await request({action:"multi-delete",allHistory:true,confirmed:true})).data,{ok:true,deleted:0});
+ assert.equal(calls.length,2);
+});
