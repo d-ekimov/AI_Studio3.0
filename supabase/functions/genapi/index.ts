@@ -152,7 +152,7 @@ export function createHandler({ env = name => Deno.env.get(name), fetcher = fetc
       const raw=new TextDecoder().decode(bytes);
       let body;
       try { body = JSON.parse(raw); } catch { throw new GatewayError(total>128000?413:400, total>128000?"Слишком большой запрос.":"Некорректный JSON."); }
-      const mediaUpload=body && typeof body==="object" && !Array.isArray(body) && body.action==="media-task-create";
+      const mediaUpload=body && typeof body==="object" && !Array.isArray(body) && ["media-task-create","media-task-quote"].includes(body.action) && body.input?.model==="video" && body.input?.mode==="image" && typeof body.input?.imageData==="string";
       if(total>128000&&!mediaUpload)throw new GatewayError(413,"Слишком большой запрос.");
       if (!body || typeof body !== "object" || Array.isArray(body)) throw new GatewayError(400, "Некорректный запрос.");
       const isMediaTask=typeof body.action==="string"&&body.action.startsWith("media-task-");
