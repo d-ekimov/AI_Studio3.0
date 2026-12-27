@@ -611,6 +611,7 @@ const profileUrl = window.location.origin + "/AI_Studio3.0/profile.html";
 
 let mfaFactorId = null;
 let mfaChallengeId = null;
+let mfaNeedsRefresh = false;
 
 async function continueOrRequestMfa() {
   const { data: assuranceData, error: assuranceError } =
@@ -644,10 +645,24 @@ async function continueOrRequestMfa() {
 
     mfaFactorId = factor.id;
     mfaChallengeId = challengeData.id;
+    mfaNeedsRefresh = false;
+    currentMode = "login";
+    // The verified factor belongs to the provider session, not autofilled form credentials.
+    emailInput.value = "";
+    passwordInput.value = "";
+    emailInput.required = false;
+    passwordInput.required = false;
+    emailInput.disabled = true;
+    passwordInput.disabled = true;
+    emailInput.closest(".field").hidden = true;
+    passwordInput.closest(".field").hidden = true;
+    nameField.hidden = true;
+    nameInput.required = false;
+    forgotRow.hidden = true;
+    loginTab.disabled = true;
+    registerTab.disabled = true;
 
     document.getElementById("loginMfaField").hidden = false;
-    emailInput.required = false;
-passwordInput.required = false;
     document.getElementById("loginMfaCode").required = true;
     document.getElementById("loginMfaCode").value = "";
 
@@ -676,6 +691,20 @@ function setBusy(value) {
 }
 
 function setMode(mode) {
+  if (mfaChallengeId) return;
+  // Restore normal fields if a completed MFA flow returns here after password recovery.
+  emailInput.disabled = false;
+  passwordInput.disabled = false;
+  emailInput.required = true;
+  passwordInput.required = true;
+  emailInput.closest(".field").hidden = false;
+  passwordInput.closest(".field").hidden = false;
+  loginTab.disabled = false;
+  registerTab.disabled = false;
+  document.getElementById("loginMfaField").hidden = true;
+  const mfaCodeInput = document.getElementById("loginMfaCode");
+  mfaCodeInput.required = false;
+  mfaCodeInput.value = "";
   currentMode = mode;
   const registering = mode === "register";
 
@@ -769,16 +798,33 @@ authForm.addEventListener("submit", async (event) => {
         return;
       }
 
+      // A rejected or uncertain verification must never replay the previous challenge.
+      document.getElementById("loginMfaCode").value = "";
+      if (mfaNeedsRefresh) {
+        const { data: fresh, error: challengeError } = await supabase.auth.mfa.challenge({
+          factorId: mfaFactorId
+        });
+        if (challengeError || !fresh?.id) {
+          showNotice("Не удалось обновить запрос 2FA. Попробуй позже.", "error");
+          return;
+        }
+        mfaChallengeId = fresh.id;
+      }
+      mfaNeedsRefresh = true;
       const { error } = await supabase.auth.mfa.verify({
         factorId: mfaFactorId,
         challengeId: mfaChallengeId,
         code
       });
 
-      if (error) throw error;
+      if (error) {
+        showNotice("Код не принят. Дождись нового кода RAVDIC и введи его снова.", "error");
+        return;
+      }
 
       mfaFactorId = null;
       mfaChallengeId = null;
+      mfaNeedsRefresh = false;
       await continueOrRequestMfa();
       return;
       
@@ -811,7 +857,7 @@ document.getElementById("googleButton").addEventListener("click", async () => {
   try {
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
-      options: { redirectTo: authUrl }
+      options: { redirectTo: authUrl, queryParams: { prompt: "select_account" } }
     });
 
     if (error) throw error;
