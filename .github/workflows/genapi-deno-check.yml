@@ -1,0 +1,20 @@
+name: GenAPI Deno check
+on:
+  push:
+    branches:
+      - work/multi-coordinator-draft-20261227
+    paths:
+      - 'supabase/functions/**'
+      - '.github/workflows/genapi-deno-check.yml'
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Resolve and cache full module graph
+        run: deno cache supabase/functions/genapi/index.ts
