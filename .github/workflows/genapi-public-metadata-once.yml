@@ -1,4 +1,4 @@
-name: GenAPI public metadata only (bounded schema follow-up)
+name: GenAPI public metadata only (voice fields)
 on:
   push:
     branches:
