@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {planRound,participantMessages} from "../supabase/functions/genapi/multi-plan.mjs";
-const ids=["gpt-6-sol","gpt-5-6-sol","gpt-5-6-luna","gpt-5-6-terra","gpt-4-1-mini","deepseek-v4-1-flash","deepseek-v3-2","deepseek-v3","gemini-3-7-flash","gemini-3-8-flash","gemini-2-5-flash-lite","grok-4-7","grok-4-1","grok-4","grok-4-3"];
+const ids=["gpt-6-sol","gpt-5-6-sol","gpt-5-6-luna","gpt-5-6-terra","gpt-4-1-mini","deepseek-v4-1-flash","deepseek-v3-2","deepseek-v3","gemini-3-7-flash","gemini-3-8-flash","gemini-2-5-flash-lite","grok-4-7","grok-4-6","grok-4","grok-4-3"];
 const env=k=>({GENAPI_MULTI_PILOT_USER_IDS:"owner",GENAPI_TEXT_PILOT_USER_IDS:"owner",GENAPI_TEXT_PILOT_MODELS:ids.join(",")})[k];
 const activeIds=ids;
 const body={prompt:"Discuss",participants:activeIds.map((modelId,i)=>({modelId,name:modelId,length:"short",privateMemory:"private-"+i}))};
