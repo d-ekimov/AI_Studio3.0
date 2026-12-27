@@ -5,13 +5,13 @@ const origin = "https://studio.example";
 const token = aal => `header.${Buffer.from(JSON.stringify({ aal })).toString("base64url")}.signature`;
 const response = (body, status = 200) => new Response(JSON.stringify(body), { status });
 const pilotRoutes = {
-  "gpt-5-6-sol": "gpt-5.6-sol", "gpt-5-6-luna": "gpt-5.6-luna",
-  "gpt-5-6-terra": "gpt-5.6-terra", "gpt-4-1-mini": "gpt-4.1-mini",
+  "gpt-5-6-sol": "gpt-5-6-sol", "gpt-5-6-luna": "gpt-5-6-luna",
+  "gpt-5-6-terra": "gpt-5-6-terra", "gpt-4-1-mini": "gpt-4.1-mini",
   "deepseek-v3-2": "deepseek-chat", "deepseek-v3": "deepseek-v3",
-  "gemini-2-5-flash": "gemini-2.5-flash-preview-04-17", "gemini-3-8-flash": "gemini-3-8-flash", "grok-4-7": "grok-4.7", "grok-4-1": "grok-4-1-fast-reasoning", "grok-4": "grok-4", "grok-3": "grok-3-beta"
+  "gemini-2-5-flash": "gemini-2.5-flash-preview-04-17", "gemini-3-8-flash": "gemini-3-8-flash", "grok-4-7": "grok-4-7", "grok-4-1": "grok-4.1-fast-reasoning", "grok-4": "grok-4"
 };
 const legacy = { chatgpt: "gpt-6-sol", deepseek: "deepseek-v4-1-flash", gemini: "gemini-3-7-flash" };
-const blocked = [];
+const blocked = ["grok-3"];
 const chat = (model, fields = {}) => ({ action: "chat", model, messages: [{ role: "user", content: "Тест" }], ...fields });
 function fixture({ enabled, user, provider, allowedUsers = "user-a", pilotUsers = "user-a" } = {}) {
   const values = { GENAPI_API_KEY: "synthetic-provider-only", GENAPI_ALLOWED_USER_IDS: allowedUsers, GENAPI_TEXT_PILOT_USER_IDS: pilotUsers, GENAPI_ALLOWED_ORIGINS: origin, SUPABASE_URL: "https://project.supabase.co", SUPABASE_ANON_KEY: "synthetic-anon-only", GENAPI_TEXT_PILOT_MODELS: enabled };
@@ -49,7 +49,7 @@ test("catalog includes 15 unique stable product IDs, non-secret DTO and no billi
     assert.ok(["openai","deepseek","gemini","grok"].includes(row.family));
     assert.equal(row.pricing,null);
     assert.equal(row.available,Object.values(legacy).includes(row.id));
-    assert.equal(row.reason,row.available?null:blocked.includes(row.id)?"unverified_route":"pilot_disabled");
+    assert.equal(row.reason,row.available?null:blocked.includes(row.id)?"provider_model_unlisted":"pilot_disabled");
   }
   assert.equal(f.calls.length,0);
   assert.ok(!JSON.stringify(body).includes("synthetic-provider-only"));
@@ -88,7 +88,7 @@ test("only explicit server pilot IDs map to exact documented routes; fixed limit
     const res=await f.request(chat(id,{modelId:"wrong",endpoint:"https://evil.example",max_tokens:99999,max_completion_tokens:99999,stream:true,route:"gpt-6-sol-pro",tools:[{name:"evil"}]}));
     assert.equal(res.status,200);assert.equal(res.body.modelId,id);
     assert.equal(f.calls.length,1);
-    assert.deepEqual(JSON.parse(f.calls[0].init.body),{model:route,messages:[{role:"user",content:"Тест"}],...(id==="gpt-5-6-terra"?{max_completion_tokens:2048}:{max_tokens:2048}),stream:false});
+    assert.deepEqual(JSON.parse(f.calls[0].init.body),{model:route,messages:[{role:"user",content:"Тест"}],max_tokens:2048,stream:false});
     assert.equal(f.calls[0].init.redirect,"error");
   }
 });
@@ -147,3 +147,21 @@ test("pilot needs both precise user and model allowlists and never expands exist
   assert.equal((await owner.request(chat(id))).status,200);
   assert.equal(owner.calls.length,1);
 });
+
+ test("catalog caps match public GenAPI parameter cards, absent limits remain unknown", async()=> {
+ const f=fixture({enabled:"grok-3"});const data=(await f.request({action:"catalog"})).body;
+ const limits={"gpt-6-sol":128000,"gpt-5-6-sol":128000,"gpt-5-6-luna":128000,"gpt-5-6-terra":128000,"gpt-4-1-mini":4096,"deepseek-v4-1-flash":384000,"deepseek-v3-2":8000,"deepseek-v3":16000,"gemini-3-7-flash":65000,"gemini-3-8-flash":65000,"gemini-2-5-flash":65535,"grok-4-7":500000,"grok-4-1":32000,"grok-4":null,"grok-3":null};
+ for(const row of data.models)assert.equal(row.maxOutputTokens,limits[row.id],row.id);
+ assert.equal(data.models.find(m=>m.id==="grok-3").available,false);
+ assert.equal((await f.request(chat("grok-3"))).status,403);assert.equal(f.calls.length,0);
+ });
+ test("corrected proxy IDs accept only the documented exact version identity",async()=>{
+ const entries=[["gpt-5-6-sol","gpt-5.6-sol","gpt-5.6-sol-pro"],["gpt-5-6-luna","gpt-5.6-luna","gpt-5.6-luna-pro"],["gpt-5-6-terra","gpt-5.6-terra","gpt-5.6-terra-pro"],["grok-4-7","grok-4.7","grok-4-6"],["grok-4-1","grok-4-1-fast-reasoning","grok-4.1-fast-non-reasoning"]];
+ for(const [id,exact,other] of entries){
+  for(const [model,expected] of [[exact,200],[other,502]]){
+   const f=fixture({enabled:id,provider:()=>response({model,choices:[{message:{content:"synthetic"}}]})});
+   assert.equal((await f.request(chat(id))).status,expected,id);assert.equal(f.calls.length,1);
+   const payload=JSON.parse(f.calls[0].init.body);assert.equal(payload.model,pilotRoutes[id]);assert.equal(payload.max_tokens,2048);assert.equal(payload.max_completion_tokens,undefined);
+  }
+ }
+ });
