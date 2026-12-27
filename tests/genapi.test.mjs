@@ -177,3 +177,17 @@ test("browser client bounds context and surfaces gateway errors", async () => {
   const api = client.create({ auth: { getSession: async () => ({ data: { session: {} } }) }, functions: { invoke: async () => ({ error: { context: response({ error: "Доступ не включён" }) } }) } });
   await assert.rejects(() => api.chat("gemini", [{ role: "user", content: "hi" }]), /Доступ не включён/);
 });
+
+ test("enabled owner-only media tasks cannot be bypassed by the legacy create action; old status remains readable", async () => {
+  const f = fixture({provider: url => url.includes("request/get/") ? response({status:"success",result:["https://cdn.example/image.png"]}) : response({request_id:123})});
+  const old = await f.request({action:"media",model:"image",prompt:"synthetic"});
+  assert.equal(old.status,200);
+  f.values.GENAPI_MEDIA_TASKS_ENABLED="true";
+  const before=f.calls.filter(c=>!c.url.endsWith("/auth/v1/user")).length;
+  const denied=await f.request({action:"media",model:"image",prompt:"synthetic"});
+  assert.equal(denied.status,409);assert.equal(denied.body.code,"media_task_required");
+  assert.equal(f.calls.filter(c=>!c.url.endsWith("/auth/v1/user")).length,before);
+  const poll=await f.request({action:"status",ticket:old.body.ticket});
+  assert.equal(poll.status,200);assert.equal(poll.body.status,"success");
+  assert.equal(f.calls.filter(c=>!c.url.endsWith("/auth/v1/user")).length,before+1);
+});
