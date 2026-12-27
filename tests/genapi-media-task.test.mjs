@@ -87,3 +87,13 @@ test("GenAPI TTS is an explicit opt-in route with permanent voices and bounded q
  assert.deepEqual(f.calls.find(x=>x.path.startsWith("networks")), {path:"networks/gen-tts",payload:{text:"Synthetic",voice_id:"female",audio_format:"mp3",speed:1,ruaccent:true,is_sync:false}});
  await f.call(body);assert.equal(f.calls.filter(x=>x.path.startsWith("networks")).length,1);
 });
+
+test("owner-only maximum quote is advertised and enforced without a paid request",async()=>{
+ const f=fixture();f.values.GENAPI_MEDIA_TASKS_MAX_ESTIMATE_RUB="250";
+ assert.equal(mediaTaskCatalog(f.env,owner,f.store).maxEstimateRub,250);
+ assert.equal(mediaTaskCatalog(f.env,other,f.store).maxEstimateRub,null);
+ const video={action:"media-v2",model:"video",mode:"text",prompt:"Synthetic",duration:5,resolution:"4k",aspectRatio:"16:9"};
+ await assert.rejects(f.call({action:"media-task-quote",id,input:video}));assert.equal(f.calls.length,0);
+ const quote=await f.call({action:"media-task-quote",id,input:{...video,duration:4}});
+ assert.equal(quote.estimate.providerRub,244);assert.equal(f.calls.length,0);
+});

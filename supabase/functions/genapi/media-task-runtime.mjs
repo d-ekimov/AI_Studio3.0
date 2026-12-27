@@ -35,7 +35,7 @@ export function mediaTaskCatalog(env,userId,store){
  const p=ownerPolicy(env,userId);
  const enabled=p.enabled&&!!store;
  const v2=mediaV2Catalog({...p.policy,enabled});
- return {...v2,enabled,taskVersion:1,quoteRequired:true,image:{model:"recraft-v4-1",available:enabled&&p.imageEnabled,variant:"flash",width:1024,height:1024,outputCount:1,providerRub:1.75},
+ return {...v2,enabled,taskVersion:1,quoteRequired:true,maxEstimateRub:enabled?p.max:null,image:{model:"recraft-v4-1",available:enabled&&p.imageEnabled,variant:"flash",width:1024,height:1024,outputCount:1,providerRub:1.75},
  video:{...v2.video,modes:v2.video.modes.map(m=>m.id==="image"?{...m,available:enabled&&p.imageToVideo,maxInputBytes:1048576,inputFormats:["png","jpg","webp"]}:m)},
  audio:{...v2.audio,reason:v2.audio.available?null:"voice_catalog_unverified"},
  audioAlternative:{model:GEN_TTS,available:enabled&&p.genTtsEnabled,voices:[{id:"gen-tts-male",label:"GenAPI TTS · мужской"},{id:"gen-tts-female",label:"GenAPI TTS · женский"}],providerRubPer1000:0.9,maxCharacters:1500,outputFormat:"mp3",speed:1},resultHosts:["api.gen-api.ru","gen-api.storage.yandexcloud.net"]};
