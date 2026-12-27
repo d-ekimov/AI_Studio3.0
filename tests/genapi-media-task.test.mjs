@@ -70,3 +70,20 @@ test("text and image-to-video bind exact model/options, no URL or unsupported fo
  await assert.rejects(f.call({action:"media-task-quote",id:id2,input:{...image,imageData:"https://example.com/image.png"}}));
  await assert.rejects(f.call({action:"media-task-quote",id:id2,input:{...image,imageData:"data:image/jpeg;base64,iVBORw0KGgoAAAAA"}}));
 });
+
+test("GenAPI TTS is an explicit opt-in route with permanent voices and bounded quote; no substitution",async()=>{
+ const f=fixture(),tts={action:"media-v2",model:"audio",audioEngine:"gen-tts",voiceId:"gen-tts-female",prompt:"Synthetic"};
+ assert.equal(mediaTaskCatalog(f.env,owner,f.store).audioAlternative.available,false);
+ await assert.rejects(f.call({action:"media-task-quote",id,input:tts}));assert.equal(f.calls.length,0);
+ f.values.GENAPI_MEDIA_TASKS_MODELS+=",gen-tts";
+ const cat=mediaTaskCatalog(f.env,owner,f.store);assert.equal(cat.audioAlternative.available,true);assert.equal(cat.audio.available,false);
+ assert.equal(mediaTaskCatalog(f.env,other,f.store).audioAlternative.available,false);
+ for(const bad of [{voiceId:"female_2"},{voiceId:["gen-tts-female"]},{voiceId:"__proto__"},{prompt:"x".repeat(1501)},{turbo:true},{voiceId:"alice"}]){
+  await assert.rejects(f.call({action:"media-task-quote",id,input:{...tts,...bad}}));
+ }
+ const q=await f.call({action:"media-task-quote",id,input:tts});assert.equal(q.estimate.providerRub,0.9);assert.equal(f.calls.length,0);
+ const body={action:"media-task-create",id,input:tts,quoteTicket:q.quoteTicket};
+ const result=await f.call(body);assert.equal(result.job.modelId,"gen-tts");assert.equal(result.job.mode,"tts");
+ assert.deepEqual(f.calls.find(x=>x.path.startsWith("networks")), {path:"networks/gen-tts",payload:{text:"Synthetic",voice_id:"female",audio_format:"mp3",speed:1,ruaccent:true,is_sync:false}});
+ await f.call(body);assert.equal(f.calls.filter(x=>x.path.startsWith("networks")).length,1);
+});

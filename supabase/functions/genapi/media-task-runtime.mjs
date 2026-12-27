@@ -7,6 +7,8 @@ const requestRE=/^[0-9]{1,32}$/;
 const bad=(status,message)=>{throw new MediaV2Error(status,message);};
 const allowed=(raw)=>String(raw||"").split(",").map(s=>s.trim());
 const retired=new Set(["alice","rachel","aria","roger","sarah","laura","charlie","george","callum","river","liam","charlotte","matilda","will","jessica","eric","chris","brian","daniel","lily","bill","custom","xb7hh8msujpsbsdyk0k2"]);
+const GEN_TTS="gen-tts";
+const GEN_TTS_VOICES=Object.freeze({"gen-tts-male":"male","gen-tts-female":"female"});
 const VIDEO_RATES={"360p":7,"720p":20,"1080p":31,"4k":61};
 const plain=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 const allFields=(obj,keys)=>plain(obj)&&Object.keys(obj).every(k=>keys.includes(k));
@@ -27,7 +29,7 @@ function ownerPolicy(env,userId){
  const videoEnabled=enabled&&allowedModels.includes(MEDIA_V2_MODELS.video);
  const imageEnabled=enabled&&allowedModels.includes("recraft-v4-1");
  const policy={enabled,videoEnabled,voiceCatalog:voices,publicAssetHosts:[]};
- return {enabled,imageEnabled,videoEnabled,policy,max,imageToVideo:videoEnabled&&env("GENAPI_MEDIA_TASKS_IMAGE_INPUT")==="true"};
+ return {enabled,imageEnabled,videoEnabled,genTtsEnabled:enabled&&allowedModels.includes(GEN_TTS),policy,max,imageToVideo:videoEnabled&&env("GENAPI_MEDIA_TASKS_IMAGE_INPUT")==="true"};
 }
 export function mediaTaskCatalog(env,userId,store){
  const p=ownerPolicy(env,userId);
@@ -35,7 +37,8 @@ export function mediaTaskCatalog(env,userId,store){
  const v2=mediaV2Catalog({...p.policy,enabled});
  return {...v2,enabled,taskVersion:1,quoteRequired:true,image:{model:"recraft-v4-1",available:enabled&&p.imageEnabled,variant:"flash",width:1024,height:1024,outputCount:1,providerRub:1.75},
  video:{...v2.video,modes:v2.video.modes.map(m=>m.id==="image"?{...m,available:enabled&&p.imageToVideo,maxInputBytes:1048576,inputFormats:["png","jpg","webp"]}:m)},
- audio:{...v2.audio,reason:v2.audio.available?null:"voice_catalog_unverified"},resultHosts:["api.gen-api.ru","gen-api.storage.yandexcloud.net"]};
+ audio:{...v2.audio,reason:v2.audio.available?null:"voice_catalog_unverified"},
+ audioAlternative:{model:GEN_TTS,available:enabled&&p.genTtsEnabled,voices:[{id:"gen-tts-male",label:"GenAPI TTS · мужской"},{id:"gen-tts-female",label:"GenAPI TTS · женский"}],providerRubPer1000:0.9,maxCharacters:1500,outputFormat:"mp3",speed:1},resultHosts:["api.gen-api.ru","gen-api.storage.yandexcloud.net"]};
 }
 function inputImage(data){
  // Base64 URI of bytes selected explicitly by the owner; never forward a supplied URL.
@@ -60,6 +63,13 @@ async function prepare(body,env,userId){
    if(!allFields(body,["action","model","prompt"])||body.action!=="media")bad(400,"Недопустимые параметры изображения.");
    input={slug:"recraft-v4-1",mode:"flash",payload:{prompt:text(body.prompt,6000),model:"flash",width:1024,height:1024,enable_safey_checker:true}};
    providerRub=1.75;
+ }else if(kind==="audio"&&body.audioEngine===GEN_TTS){
+   // Explicit alternate engine, never an Eleven v4 substitution. Only documented permanent voices.
+   if(!policy.genTtsEnabled)bad(403,"TTS by GenAPI не включён.");
+   if(!allFields(body,["action","model","audioEngine","prompt","voiceId"])||body.action!=="media-v2"||typeof body.voiceId!=="string"||!Object.hasOwn(GEN_TTS_VOICES,body.voiceId))bad(400,"Недопустимый голос или параметры TTS.");
+   const prompt=text(body.prompt,1500);
+   input={slug:GEN_TTS,mode:"tts",payload:{text:prompt,voice_id:GEN_TTS_VOICES[body.voiceId],audio_format:"mp3",speed:1,ruaccent:true,is_sync:false}};
+   providerRub=0.9*Math.ceil([...prompt].length/1000);
  }else if(kind==="video"&&body.mode==="image"){
    if(!policy.imageToVideo||!allFields(body,["action","model","mode","prompt","resolution","duration","imageData"])||body.action!=="media-v2")bad(403,"Видео из изображения пока недоступно.");
    if(!Object.hasOwn(VIDEO_RATES,body.resolution)||!Number.isInteger(body.duration)||body.duration<3||body.duration>15)bad(400,"Недопустимые параметры видео.");
