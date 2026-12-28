@@ -1,0 +1,16 @@
+name: Closed gallery production read-only boundary smoke
+on:
+  push:
+    branches: ['work/041-private-gallery-preview-20261228']
+    paths: ['.github/workflows/closed-gallery-http-smoke.yml','docs/gallery-private-preview/closed-gallery-http-smoke.mjs']
+permissions:
+  contents: read
+jobs:
+  denied_boundary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node docs/gallery-private-preview/closed-gallery-http-smoke.mjs --production-denied-readonly
