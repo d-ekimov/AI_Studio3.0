@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));const pause=async(fn)=>{for(let i=0;i<80;i++){try{const v=await fn();if(v)return v;}catch{}await sleep(250);}throw Error('Browser state not reached');};
+const target=await pause(async()=>{const a=await fetch('http://127.0.0.1:9223/json/list').then(r=>r.json());return a.find(x=>x.type==='page'&&x.webSocketDebuggerUrl);});
+const ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true});});let id=0;const pending=new Map();ws.addEventListener('message',({data})=>{const r=JSON.parse(data);if(r.id&&pending.has(r.id)){pending.get(r.id)(r);pending.delete(r.id);}});const call=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,r=>r.error?reject(Error(r.error.message)):resolve(r.result));ws.send(JSON.stringify({id:n,method,params}));});const evaluate=async expression=>(await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true})).result.value;
+await call('Page.navigate',{url:'http://127.0.0.1:8765/owner-preview.html'});
+await pause(()=>evaluate("Array.from(document.querySelectorAll('button')).filter(x=>x.textContent==='Открыть закрытые функции').length===1"));
+assert.equal(await evaluate("document.querySelector('a[href=\\'auth.html\\']').target"),'_blank');
+const initial=await evaluate("document.body.innerText");assert.match(initial,/Закрытый веб-пилот/);assert.doesNotMatch(initial,/Доступ подтверждён/);
+await evaluate("Array.from(document.querySelectorAll('button')).filter(x=>x.textContent==='Открыть закрытые функции').forEach(x=>x.click()); true");
+await pause(()=>evaluate("document.body.innerText.split('Закрытый доступ не подтверждён.').length===2"));const final=await evaluate("document.body.innerText");assert.doesNotMatch(final,/Доступ подтверждён/);console.log('OWNER_WEB_SINGLE_GATE_REAL_BROWSER_PASS');ws.close();

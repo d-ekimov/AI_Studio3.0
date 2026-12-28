@@ -12,3 +12,16 @@ jobs:
         with:
           persist-credentials: false
       - run: node --test tests/owner-preview-page.test.mjs docs/web-interop-preview/owner-web-pilot.test.mjs
+      - name: Real browser verifies one enabled anonymous gate and login tab
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -i 's/OWNER_PREVIEW_PAGE_ENABLED=false/OWNER_PREVIEW_PAGE_ENABLED=true/' owner-preview-bootstrap.mjs
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/single-gate-http.log 2>&1 &
+          server=$!
+          browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          profile="$(mktemp -d)"
+          "$browser" --headless --no-sandbox --disable-gpu --disable-background-networking --disable-component-update --remote-debugging-port=9223 --user-data-dir="$profile" about:blank >/tmp/single-gate-browser.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" "$server" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$profile" 2>/dev/null || true' EXIT
+          node docs/web-owner-release/owner-single-gate-browser.mjs
