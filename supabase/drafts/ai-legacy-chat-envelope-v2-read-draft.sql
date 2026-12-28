@@ -63,4 +63,17 @@ BEGIN
 END $f$;
 REVOKE ALL ON FUNCTION public.ai_legacy_chat_envelope_v2(uuid,uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.ai_legacy_chat_envelope_v2(uuid,uuid) TO authenticated;
+-- Keyset metadata listing only; exact same strict owner gate and existing RLS.
+CREATE FUNCTION public.ai_legacy_chat_list_v2(p_expected uuid,p_after uuid DEFAULT NULL) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path='' AS $f$
+DECLARE u uuid:=ravdic_legacy_envelope_private.assert_owner(p_expected);rows jsonb;next_id uuid;n int;
+BEGIN
+ SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.id),'[]'::jsonb),count(*)::int INTO rows,n FROM (
+  SELECT id,title,model,created_at,updated_at FROM public.ai_chats WHERE user_id=u AND (p_after IS NULL OR id>p_after) ORDER BY id LIMIT 21
+ ) c;
+ IF n>20 THEN rows:=rows-20;next_id:=(rows->19->>'id')::uuid;END IF;
+ RETURN jsonb_build_object('state','ready','rows',rows,'next_after',next_id);
+END $f$;
+REVOKE ALL ON FUNCTION public.ai_legacy_chat_list_v2(uuid,uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.ai_legacy_chat_list_v2(uuid,uuid) TO authenticated;
 ROLLBACK;
