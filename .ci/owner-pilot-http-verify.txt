@@ -1,0 +1,1 @@
+Owner-approved read-only pilot, signed APK 0.4.2+9 verified. Exactly one owner allowlisted per wallet/gallery, no payment or file mutation. Run anonymous denial checks only; no bearer, no real users, no generation.
