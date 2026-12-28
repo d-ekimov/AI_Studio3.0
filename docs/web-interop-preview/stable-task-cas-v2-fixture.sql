@@ -20,7 +20,7 @@ CREATE FUNCTION task_fixture.project_payload(p_owner uuid) RETURNS jsonb LANGUAG
 $f$;
 CREATE FUNCTION task_fixture.apply_task(p_expected uuid,p_revision bigint,p_mutation uuid,p_op jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $f$
-DECLARE u uuid:=task_fixture.uid(); w task_fixture.workspace%ROWTYPE;r task_fixture.mutation_receipt%ROWTYPE;op text;tid uuid;before_id uuid;name_value text;done_value boolean;ids uuid[];next_ids uuid[];n bigint;new_rev bigint;dig text;payload jsonb;
+DECLARE u uuid:=task_fixture.uid(); w task_fixture.workspace%ROWTYPE;r task_fixture.mutation_receipt%ROWTYPE;op text;tid uuid;before_id uuid;name_value text;done_value boolean;ids uuid[];next_ids uuid[];n bigint;new_rev bigint;dig text;projected jsonb;
 BEGIN
  IF u IS NULL OR u IS DISTINCT FROM p_expected THEN RAISE EXCEPTION 'account changed' USING ERRCODE='42501';END IF;
  IF p_revision IS NULL OR p_revision<1 OR p_mutation IS NULL OR jsonb_typeof(p_op) IS DISTINCT FROM 'object' OR jsonb_typeof(p_op->'action') IS DISTINCT FROM 'string' OR jsonb_typeof(p_op->'id') IS DISTINCT FROM 'string' OR p_op->>'id' !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN jsonb_build_object('state','invalid');END IF;
@@ -61,10 +61,10 @@ BEGIN
   END IF;
  END IF;
  UPDATE task_fixture.stable_task t SET slot=(x.ord-1)::int,workspace_revision=new_rev FROM unnest(ids) WITH ORDINALITY x(id,ord) WHERE t.user_id=u AND t.id=x.id AND t.deleted_revision IS NULL;
- payload:=task_fixture.project_payload(u);
- UPDATE task_fixture.workspace SET revision=new_rev,mutation_id=p_mutation,payload=payload WHERE user_id=u;
+ projected:=task_fixture.project_payload(u);
+ UPDATE task_fixture.workspace SET revision=new_rev,mutation_id=p_mutation,payload=projected WHERE user_id=u;
  INSERT INTO task_fixture.mutation_receipt VALUES(u,p_mutation,dig,new_rev);
- RETURN jsonb_build_object('state','saved','revision',new_rev,'payload',payload);
+ RETURN jsonb_build_object('state','saved','revision',new_rev,'payload',projected);
 END $f$;
 REVOKE ALL ON FUNCTION task_fixture.uid(),task_fixture.project_payload(uuid),task_fixture.apply_task(uuid,bigint,uuid,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION task_fixture.uid(),task_fixture.project_payload(uuid),task_fixture.apply_task(uuid,bigint,uuid,jsonb) TO task_actor;
