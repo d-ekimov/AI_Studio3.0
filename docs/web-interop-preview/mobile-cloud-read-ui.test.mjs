@@ -20,3 +20,15 @@ test('projects priority/deadline and same-name tasks remain distinct, no writes'
 test('late cloud chat response after account switch is discarded',async()=>{
  let started,finish;const begin=new Promise(r=>started=r);const f=fixture({listChats:async()=>{started();await new Promise(r=>finish=r);return {state:'ok',rows:[row],nextAfter:null};}});mountMobileCloudRead(f.root,f.api,{enabled:true,auth:f.auth,document:f.doc});const pending=f.find('Загрузить переписки').click();await begin;f.change();finish();await pending;assert.ok(!f.text().includes('Прежний чат'));
 });
+
+test('write controls are separately disabled and explicit edit consumes displayed revision',async()=>{
+ const calls=[];const f=fixture({listChats:async()=>({state:'ok',rows:[{...row,revision:7}],nextAfter:null}),editChatMetadata:async(...args)=>{calls.push(args);return {state:'saved',revision:8};},setTaskDone:async()=>({state:'saved'})});
+ mountMobileCloudRead(f.root,f.api,{enabled:true,editEnabled:false,document:f.doc});await f.find('Загрузить переписки').click();await f.find('Прежний чат').click();assert.equal(f.find('Закрепить'),undefined);
+ mountMobileCloudRead(f.root,f.api,{enabled:true,editEnabled:true,document:f.doc});await f.find('Загрузить переписки').click();await f.find('Прежний чат').click();await f.find('Закрепить').click();
+ assert.deepEqual(calls,[['fixture-chat',7,{pinned:true},{confirmed:true}]]);assert.equal(f.find('Прежний чат'),undefined);assert.ok(f.text().includes('Обновите список'));
+});
+test('explicit same-name task edit uses exact index and revision; conflict clears old view',async()=>{
+ const calls=[];const f=fixture({readWorkspace:async()=>({state:'ok',payload:{names:['T','T'],done:[]},revision:4}),editChatMetadata:async()=>({state:'saved'}),setTaskDone:async(args)=>{calls.push(args);return {state:'conflict',revision:5};}});
+ mountMobileCloudRead(f.root,f.api,{enabled:true,editEnabled:true,document:f.doc});await f.find('Загрузить задачи').click();await f.find('Задача №2 · Выполнить').click();
+ assert.deepEqual(calls,[{kind:'tasks',revision:4,index:1,done:true,projectId:null,confirmed:true}]);assert.ok(f.text().includes('Данные изменились'));assert.equal(f.find('Задача №2 · Выполнить'),undefined);
+});
