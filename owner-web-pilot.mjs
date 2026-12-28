@@ -10,9 +10,24 @@ import {mountAccountCloudPreview} from './account-cloud-preview-ui.mjs';
 // Owner-pilot is a compile-time preview, not enabled by query string/local storage.
 const WEB_OWNER_READ_ONLY_PILOT=false;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export function createOwnerWebPilotGate(client,{enabled=false}={}){
- let epoch=0,active=null;
- function invalidate(){epoch++;active=null;}
+// Fixed single read-only RPC; bypass the SDK's additional session lock after verification.
+export async function fetchOwnerWalletRead(client,binding,{fetcher=globalThis.fetch,signal}={}){
+ try{
+  const base=new URL(client.supabaseUrl),key=client.supabaseKey;
+  if(base.protocol!=='https:'||!/^([a-z0-9]{1,64})[.]supabase[.]co$/.test(base.hostname)||base.port||base.username||base.password||base.pathname!=='/'||base.search||base.hash||typeof key!=='string'||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key)||!UUID.test(binding?.id||'')||typeof binding?.token!=='string'||!binding.token)return {state:'unavailable'};
+  const res=await fetcher(base.origin+'/rest/v1/rpc/ravdic_wallet_snapshot_v1',{method:'POST',headers:{apikey:key,authorization:'Bearer '+binding.token,'content-type':'application/json',accept:'application/json'},body:JSON.stringify({p_expected:binding.id,p_currency:'RUB'}),cache:'no-store',credentials:'omit',redirect:'error',signal});
+  if(res.status===401||res.status===403)return {state:'denied'};
+  if(!res.ok||!res.headers.get('content-type')?.toLowerCase().startsWith('application/json')||!res.body)return {state:'unavailable'};
+  const declared=res.headers.get('content-length');if(declared!==null&&(!/^\d{1,8}$/.test(declared)||Number(declared)>65536))return {state:'invalid_response'};
+  const reader=res.body.getReader(),chunks=[];let size=0;
+  try{for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>65536){await reader.cancel();return {state:'invalid_response'};}chunks.push(next.value);}}finally{reader.releaseLock();}
+  const bytes=new Uint8Array(size);let offset=0;for(const part of chunks){bytes.set(part,offset);offset+=part.byteLength;}
+  const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));return validSnapshot(data,'RUB')?{state:'ok',data}:{state:'invalid_response'};
+ }catch{return {state:'unavailable'};}
+}
+export function createOwnerWebPilotGate(client,{enabled=false,walletFetch=globalThis.fetch}={}){
+ let epoch=0,active=null,request=null;
+ function invalidate(){epoch++;active=null;request?.abort();request=null;}
  async function session(){try{const r=await client.auth.getSession(),s=r?.data?.session;if(r?.error)return {state:'unavailable'};if(!s)return {state:'no_session'};const id=s.user?.id,token=s.access_token;if(!UUID.test(id||'')||typeof token!=='string'||!token)return {state:'denied'};return {state:'ok',id,token,epoch};}catch{return {state:'unavailable'};}}
  async function current(a){if(!a||a.epoch!==epoch)return false;const n=await session();return a.epoch===epoch&&n.state==='ok'&&n.id===a.id&&n.token===a.token;}
  async function authorize(stage=()=>{}){
@@ -25,10 +40,10 @@ export function createOwnerWebPilotGate(client,{enabled=false}={}){
    stage('session');if(!(await current(a)))return {state:'account_changed'};
    // One authoritative server RPC: it binds the verified account, active session, MFA and pilot allowlist.
    // No repeated remote getUser/MFA loops, no client-side email/role guesses.
-   stage('wallet');const result=await client.rpc('ravdic_wallet_snapshot_v1',{p_expected:a.id,p_currency:'RUB'});
+   stage('wallet');if(mark!==epoch)return {state:'account_changed'};const ctl=new AbortController();request=ctl;
+   const result=await fetchOwnerWalletRead(client,a,{fetcher:walletFetch,signal:ctl.signal});if(request===ctl)request=null;
    stage('session');if(!(await current(a)))return {state:'account_changed'};
-   if(result?.error)return {state:result.error.code==='42501'?'denied':'unavailable'};
-   if(!validSnapshot(result?.data,'RUB'))return {state:'invalid_response'};
+   if(result.state!=='ok')return {state:result.state};
    active=a;return {state:'ok'};
   }catch{return {state:'unavailable'};}
  }
