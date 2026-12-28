@@ -1,0 +1,16 @@
+name: Public web hosting read-only preflight
+on:
+  push:
+    branches: ['work/045-owner-web-release-thin-20261228']
+    paths: ['docs/web-owner-release/public-hosting-preflight.mjs','.github/workflows/public-hosting-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  public-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node docs/web-owner-release/public-hosting-preflight.mjs
