@@ -5,7 +5,7 @@ import {mountWebTextCatalog} from '../../web-text-catalog-ui.mjs';
 import {textCatalog} from '../../supabase/functions/genapi/text-catalog.mjs';
 const owner='10000000-0000-4000-8000-000000000001',other='10000000-0000-4000-8000-000000000002';
 function fixture(){
- const f={id:owner,token:'synthetic',calls:[],next:'aal1',aal:'aal1',result:textCatalog(n=>n==='GENAPI_TEXT_PILOT_USER_IDS'?owner:n==='GENAPI_TEXT_PILOT_MODELS'?'grok-4-6,gpt-4-1-mini':'',owner)};
+ const f={id:owner,token:'synthetic',calls:[],next:'aal1',aal:'aal1',result:JSON.parse(JSON.stringify(textCatalog(n=>n==='GENAPI_TEXT_PILOT_USER_IDS'?owner:n==='GENAPI_TEXT_PILOT_MODELS'?'grok-4-6,gpt-4-1-mini':'',owner)))};
  f.auth={getUser:async()=>({data:{user:{id:f.id}}}),getSession:async()=>({data:{session:{user:{id:f.id},access_token:f.token}}}),mfa:{getAuthenticatorAssuranceLevel:async()=>({data:{currentLevel:f.aal,nextLevel:f.next}})}};
  f.functions={invoke:async(name,args)=>{f.calls.push([name,args]);return {data:f.result};}};return f;
 }
