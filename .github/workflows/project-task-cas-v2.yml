@@ -31,3 +31,7 @@ jobs:
           set -euo pipefail
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d ravdic_workspace_identity_fixture < docs/web-interop-preview/stable-task-cas-v2-fixture.sql
           docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d ravdic_workspace_identity_fixture < docs/web-interop-preview/project-task-cas-v2-fixture.sql
+      - name: Concurrent project task move versus delete
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash docs/web-interop-preview/project-task-concurrency.sh
