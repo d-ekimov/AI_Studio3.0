@@ -2,7 +2,7 @@ name: Verify live closed owner preview on Pages
 on:
   push:
     branches: ['work/045-owner-web-release-thin-20261228']
-    paths: ['docs/web-owner-release/live-owner-page-smoke.mjs']
+    paths: ['docs/web-owner-release/live-owner-page-smoke.mjs', '.github/workflows/live-owner-page-verify.yml']
 permissions:
   contents: read
 jobs:
@@ -27,5 +27,5 @@ jobs:
           profile="$(mktemp -d)"
           "$browser" --headless --no-sandbox --disable-gpu --disable-background-networking --disable-component-update --remote-debugging-port=9223 --user-data-dir="$profile" about:blank >/tmp/owner-browser.log 2>&1 &
           pid=$!
-          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$profile"' EXIT
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$profile" 2>/dev/null || true' EXIT
           node docs/web-owner-release/live-owner-browser-smoke.mjs
