@@ -49,3 +49,23 @@ jobs:
           [[ "$(psql_fixture -qAt -c "select (to_regnamespace('ravdic_media_gallery_private') is null and not exists(select 1 from storage.buckets where id='ai-studio-private-gallery'))::text")" == true ]]
           sed '$s/^ROLLBACK;$/COMMIT;/' docs/gallery-private-preview/gallery-rollout-draft.sql | psql_fixture
           psql_fixture < docs/gallery-private-preview/gallery-rollout-cases.sql
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Real headless browser with local fixture and no hosted API requests
+        shell: bash
+        run: |
+          set -euo pipefail
+          browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/gallery-fixture-http.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..20}; do if curl -fsS http://127.0.0.1:8765/docs/gallery-private-preview/web-gallery-browser-fixture.html >/dev/null; then break; fi; sleep .2; done
+          "$browser" --headless --no-sandbox --disable-gpu --disable-background-networking --disable-component-update --virtual-time-budget=5000 --dump-dom http://127.0.0.1:8765/docs/gallery-private-preview/web-gallery-browser-fixture.html > /tmp/gallery-fixture-dom.html
+          grep -oE 'BROWSER_GALLERY_(PASS|FAIL)[^<]*' /tmp/gallery-fixture-dom.html
+          grep -q 'BROWSER_GALLERY_PASS' /tmp/gallery-fixture-dom.html
