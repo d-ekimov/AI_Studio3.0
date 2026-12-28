@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createWebCloudGalleryPreview} from './web-gallery-preview.mjs';
+import {createWebCloudGalleryPreview} from '../../cloud-gallery-preview.mjs';
 import {createGalleryHandler} from '../../supabase/functions/_shared/gallery-service.mjs';
 const owner='10000000-0000-4000-8000-000000000001', other='10000000-0000-4000-8000-000000000002', task='a'.repeat(32), baseUrl='https://fixture.supabase.co', publishableKey='fixture-public-key';
 const png=Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]);
@@ -12,7 +12,7 @@ function setup(handler,opts={}){
  const calls=[],made=[],revoked=[];
  const client={auth:{getUser:async()=>{authCalls++;return {data:{user:{id}}};},getSession:async()=>({data:{session:{user:{id},access_token:token}}}),mfa:{getAuthenticatorAssuranceLevel:async()=>({data:{currentLevel:'aal1',nextLevel:mfa}})},onAuthStateChange:f=>{cb=f;return {data:{subscription:{unsubscribe:()=>{unsubscribed=true;}}}};}}};
  const api=createWebCloudGalleryPreview(client,{enabled:true,baseUrl,publishableKey,fetcher:async (url,init)=>{
-  assert.equal(url,baseUrl+'/functions/v1/ai-studio-gallery-preview');assert.equal(init.redirect,'error');assert.equal(init.credentials,'omit');assert.equal(init.headers.Authorization,'Bearer '+token);
+  assert.equal(url,baseUrl+'/functions/v1/'+(JSON.parse(init.body).action==='media-task-list'?'genapi':'ai-studio-gallery-preview'));assert.equal(init.redirect,'error');assert.equal(init.credentials,'omit');assert.equal(init.headers.Authorization,'Bearer '+token);
   const body=JSON.parse(init.body);calls.push(body);return handler(body);
  },createUrl:b=>{made.push(b);return 'blob:fixture/'+made.length;},revokeUrl:u=>revoked.push(u),...opts});
  return {api,calls,made,revoked,authCalls:()=>authCalls,unsubscribed:()=>unsubscribed,change:(a,b,event=true)=>{id=a;token=b;if(event)cb?.();},mfa:()=>{mfa='aal2';}};
@@ -61,4 +61,11 @@ test('gateway preflight supports exact client headers only on configured origin'
  const ok=await gateway(req(allowedOrigin));assert.equal(ok.status,204);assert.equal(ok.headers.get('access-control-allow-origin'),allowedOrigin);
  for(const h of ['authorization','content-type','apikey','cache-control'])assert.ok(ok.headers.get('access-control-allow-headers').split(',').map(x=>x.trim()).includes(h));
  assert.equal((await gateway(req('https://wrong.invalid'))).status,403);
+});
+
+test('existing result list projects only safe metadata without exposing provider links or prompt',async()=>{
+ const j={id:task,kind:'image',modelId:'fixture',createdAt:0,status:'success',urls:['https://provider.invalid/private-token'],prompt:'private fixture',requestId:'345'};
+ const x=setup(body=>json({jobs:[j],nextBefore:null}));
+ const out=await x.api.existing();assert.equal(out.state,'ok');assert.deepEqual(out.items,[{taskId:task,index:0,kind:'image',model:'fixture',createdAt:0}]);assert.deepEqual(x.calls,[{action:'media-task-list'}]);assert.ok(!JSON.stringify(out).includes('private'));
+ const invalid=setup(()=>json({jobs:[{...j,id:'wrong'}],nextBefore:null}));assert.equal((await invalid.api.existing()).state,'invalid_response');
 });

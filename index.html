@@ -249,6 +249,7 @@
             <div class="media-result"></div>
           </article>
         </div>
+        <section id="cloudGalleryPreview" class="settings-card" hidden aria-label="Личная облачная галерея"></section>
         <div class="install-banner"><div><strong>Установить AI Studio</strong><p>Добавь приложение на главный экран телефона или компьютера.</p></div><button class="install-app-btn" id="installInline" type="button">↓ Установить приложение</button></div>
         <div class="security-note"><span>♧</span><div><strong>Безопасность прежде всего</strong><p>Секретный ключ GenAPI хранится в Supabase и не передаётся браузеру. Каждый запуск расходует средства владельца GenAPI; доступ выдаётся отдельно.</p></div></div>
         <div class="settings-card"><div><h3>Настройки интерфейса</h3><p>Выбери удобный вид рабочего пространства.</p></div><label class="setting-row"><span><strong>Компактный режим</strong><small>Меньше отступов в списках и карточках</small></span><input type="checkbox" id="compactToggle"></label><label class="setting-row"><span><strong>Подтверждать очистку истории</strong><small>Показывать подтверждение перед удалением</small></span><input type="checkbox" id="confirmClear" checked></label></div>
@@ -266,5 +267,6 @@
 <script src="app.js?v=research-v1"></script>
 <script src="genapi-media.js"></script>
 <script src="enhancements.js"></script>
+<script type="module" src="cloud-gallery-preview-ui.mjs"></script>
 </body>
 </html>

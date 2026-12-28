@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: cmp docs/gallery-private-preview/private-gallery-preview.mjs supabase/functions/_shared/private-gallery-preview.mjs && node --test docs/gallery-private-preview/private-gallery-preview.test.mjs docs/gallery-private-preview/gallery-service.test.mjs docs/gallery-private-preview/web-gallery-preview.test.mjs
+      - run: cmp docs/gallery-private-preview/private-gallery-preview.mjs supabase/functions/_shared/private-gallery-preview.mjs && node --test docs/gallery-private-preview/private-gallery-preview.test.mjs docs/gallery-private-preview/gallery-service.test.mjs docs/gallery-private-preview/web-gallery-preview.test.mjs docs/gallery-private-preview/web-gallery-ui.test.mjs
   metadata:
     runs-on: ubuntu-latest
     timeout-minutes: 8
