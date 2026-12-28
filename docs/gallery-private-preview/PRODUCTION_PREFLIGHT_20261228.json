@@ -1,0 +1,135 @@
+{
+  "purpose": "Structure-only baseline for approved closed gallery installation",
+  "checked_at": "2026-12-28T19:00Z",
+  "backup": {
+    "type": "verified encrypted application-only snapshot, not full platform backup",
+    "sha256": "44BF9F997D4E4CA660117D401EF980587B8506CA291AFA73D91A7ACC06407DB2",
+    "exact_archive_verified": true
+  },
+  "baseline": {
+    "table_structure": [
+      {
+        "acl": "{postgres=arwdDxtm/postgres,service_role=arwDxtm/postgres}",
+        "rls": true,
+        "columns": "user_id:uuid:true,id:text:true,kind:text:true,model_id:text:true,mode:text:true,prompt:text:true,fingerprint:text:true,status:text:true,request_id:text:false,urls:jsonb:true,reported_cost:text:false,archived:boolean:true,created_at:timestamp with time zone:true,budget_reserved_rub:numeric:false,budget_terminal_at:timestamp with time zone:false",
+        "qualified": "public.media_generation_tasks"
+      },
+      {
+        "acl": "{postgres=arwdDxtm/postgres}",
+        "rls": true,
+        "columns": "singleton:boolean:true,mode:text:true",
+        "qualified": "ravdic_mobile_session_gate_private.control"
+      },
+      {
+        "acl": "{postgres=arwdDxtm/postgres}",
+        "rls": true,
+        "columns": "user_id:uuid:true",
+        "qualified": "ravdic_mobile_session_gate_private.pilot_accounts"
+      },
+      {
+        "acl": "{supabase_storage_admin=a*r*w*d*D*x*t*m*/supabase_storage_admin,service_role=arwdDxtm/supabase_storage_admin,authenticated=arwd/supabase_storage_admin,anon=arwd/supabase_storage_admin,postgres=a*r*w*d*D*x*t*m*/supabase_storage_admin}",
+        "rls": true,
+        "columns": "id:text:true,name:text:true,owner:uuid:false,created_at:timestamp with time zone:false,updated_at:timestamp with time zone:false,public:boolean:false,avif_autodetection:boolean:false,file_size_limit:bigint:false,allowed_mime_types:text[]:false,owner_id:text:false,type:storage.buckettype:true,versioning_status:text:true,lifecycle_configuration:jsonb:false,lifecycle_configuration_generation:uuid:false",
+        "qualified": "storage.buckets"
+      },
+      {
+        "acl": "{supabase_storage_admin=a*r*w*d*D*x*t*m*/supabase_storage_admin,service_role=arwdDxtm/supabase_storage_admin,authenticated=arwd/supabase_storage_admin,anon=arwd/supabase_storage_admin,postgres=a*r*w*d*D*x*t*m*/supabase_storage_admin}",
+        "rls": true,
+        "columns": "id:uuid:true,bucket_id:text:false,name:text:false,owner:uuid:false,created_at:timestamp with time zone:false,updated_at:timestamp with time zone:false,last_accessed_at:timestamp with time zone:false,metadata:jsonb:false,path_tokens:text[]:false,version:text:false,owner_id:text:false,user_metadata:jsonb:false,archived_at:timestamp with time zone:false,is_delete_marker:boolean:true,is_versioned:boolean:true",
+        "qualified": "storage.objects"
+      }
+    ],
+    "existing_policy_digest": "2bb320c360226a6bbcbd644922540df768668e28b126214e2132939c30267e0e",
+    "routines": [
+      {
+        "acl": "{postgres=X/postgres}",
+        "proconfig": [
+          "search_path=\"\""
+        ],
+        "prosecdef": true,
+        "signature": "ai_mobile_chat_cloud_authorized_v1(p_expected_user uuid)",
+        "schema_name": "public",
+        "definition_sha": "97885d261d05bf9c0bd570825914d1b5c2a3eea1dc92dbb645cf4ec88c0e264f"
+      },
+      {
+        "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+        "proconfig": [
+          "search_path=\"\""
+        ],
+        "prosecdef": false,
+        "signature": "ravdic_my_sessions()",
+        "schema_name": "public",
+        "definition_sha": "f8aaae9c2d0a6d51a2068a7aa76ab3372d711decdb7cdcf091e5c1caded47354"
+      },
+      {
+        "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+        "proconfig": [
+          "search_path=\"\""
+        ],
+        "prosecdef": false,
+        "signature": "ravdic_wallet_history_v1(p_expected uuid, p_currency text, p_kind text, p_limit integer, p_before_time timestamp with time zone, p_before_id uuid)",
+        "schema_name": "public",
+        "definition_sha": "392a0166936998744cbd37528e1b45a2766b1025ea7d974523f921a27481bc30"
+      },
+      {
+        "acl": "{postgres=X/postgres,authenticated=X/postgres}",
+        "proconfig": [
+          "search_path=\"\""
+        ],
+        "prosecdef": false,
+        "signature": "ravdic_wallet_snapshot_v1(p_expected uuid, p_currency text)",
+        "schema_name": "public",
+        "definition_sha": "beed4a1faae3cc3d6991b616271fc4927a65be2810bd43a4222b5f01c94d6400"
+      },
+      {
+        "acl": "{postgres=X/postgres}",
+        "proconfig": [
+          "search_path=\"\""
+        ],
+        "prosecdef": true,
+        "signature": "current_account(p_expected uuid)",
+        "schema_name": "ravdic_mobile_session_gate_private",
+        "definition_sha": "de150d794a990cbc3a9c59c1111e6cd2452b08d87032f620dd36d60f4cecceb1"
+      }
+    ],
+    "bucket_count": 4,
+    "media_tasks": 0,
+    "gallery_schema_count": 0,
+    "gallery_bucket_count": 0,
+    "gallery_policy_count": 0
+  },
+  "existing_edge_functions": [
+    {
+      "slug": "ai-studio-media-check-20261227",
+      "version": 5,
+      "status": "ACTIVE",
+      "verify_jwt": true
+    },
+    {
+      "slug": "ai-studio-grok-check-20261227",
+      "version": 8,
+      "status": "ACTIVE",
+      "verify_jwt": true
+    },
+    {
+      "slug": "ai-studio-research-check-20261227",
+      "version": 2,
+      "status": "ACTIVE",
+      "verify_jwt": true
+    },
+    {
+      "slug": "research",
+      "version": 14,
+      "status": "ACTIVE",
+      "verify_jwt": false
+    },
+    {
+      "slug": "genapi",
+      "version": 29,
+      "status": "ACTIVE",
+      "verify_jwt": false
+    }
+  ],
+  "production_change": "not yet applied",
+  "approval": "closed infrastructure only; no imports, deletion, charges, users enabled or public site/APK change"
+}
