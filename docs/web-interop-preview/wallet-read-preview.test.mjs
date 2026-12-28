@@ -22,8 +22,8 @@ test('missing and inconsistent wallet states keep unknown values explicit',()=>{
 });
 test('bounded exact keyset history preserves microsecond cursor and excludes duplicate rows',async()=>{
  const f=fixture(),c=createOwnWalletReadPreview(f,{enabled:true});
- f.response=(_name,args)=>args.p_before_id===null?page([row(id1)],{id:id1,createdAt:time}):page([row(id2)]);
- const r=await c.history({limit:1,maxPages:2});assert.equal(r.state,'ok');assert.deepEqual(r.rows.map(x=>x.id),[id1,id2]);assert.equal(f.calls[1][1].p_before_time,time);assert.equal(f.calls[1][1].p_before_id,id1);assert.ok(Object.isFrozen(r.rows[0]));
+ f.response=(_name,args)=>args.p_before_id===null?page([row(id2)],{id:id2,createdAt:time}):page([row(id1)]);
+ const r=await c.history({limit:1,maxPages:2});assert.equal(r.state,'ok');assert.deepEqual(r.rows.map(x=>x.id),[id2,id1]);assert.equal(f.calls[1][1].p_before_time,time);assert.equal(f.calls[1][1].p_before_id,id2);assert.ok(Object.isFrozen(r.rows[0]));
  f.response=page([row(id1)],{id:id1,createdAt:time});assert.equal((await c.history({limit:1,maxPages:2})).state,'invalid_response');
 });
 test('wrong cursor, extra fields, wrong currency and live commercial flag rejected',async()=>{
@@ -40,5 +40,12 @@ test('account switch, token refresh and invalidation suppress late data',async()
  for(const mutate of [f=>{f.id=B;f.token='b';},f=>{f.token='rotated';},(_f,c)=>c.invalidate()]){const f=fixture(),c=createOwnWalletReadPreview(f,{enabled:true});f.mutate=()=>mutate(f,c);assert.equal((await c.snapshot()).state,'account_changed');}
 });
 test('history account switches during second page returns no partial data',async()=>{
- const f=fixture(),c=createOwnWalletReadPreview(f,{enabled:true});f.response=(_name,args)=>args.p_before_id===null?page([row(id1)],{id:id1,createdAt:time}):page([row(id2)]);f.mutate=()=>{if(f.calls.length===2)f.id=B;};const r=await c.history({limit:1,maxPages:2});assert.equal(r.state,'account_changed');assert.equal(r.rows,undefined);
+ const f=fixture(),c=createOwnWalletReadPreview(f,{enabled:true});f.response=(_name,args)=>args.p_before_id===null?page([row(id2)],{id:id2,createdAt:time}):page([row(id1)]);f.mutate=()=>{if(f.calls.length===2)f.id=B;};const r=await c.history({limit:1,maxPages:2});assert.equal(r.state,'account_changed');assert.equal(r.rows,undefined);
+});
+
+test('history enforces timestamp microseconds and UUID descending order from deployed SQL',async()=>{
+ const f=fixture(),c=createOwnWalletReadPreview(f,{enabled:true});const older={...row(id2),createdAt:'2026-12-28T15:03:00.123455Z'};
+ f.response=page([row(id1),older]);assert.equal((await c.history({limit:2})).state,'ok');
+ f.response=page([older,row(id1)]);assert.equal((await c.history({limit:2})).state,'invalid_response');
+ f.response=page([row(id1),row(id2)]);assert.equal((await c.history({limit:2})).state,'invalid_response');
 });

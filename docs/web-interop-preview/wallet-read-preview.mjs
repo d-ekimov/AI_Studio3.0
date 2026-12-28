@@ -5,6 +5,8 @@ const amount=v=>typeof v==='string'&&/^(0|[1-9][0-9]{0,18})$/.test(v)&&BigInt(v)
 const signed=v=>typeof v==='string'&&/^(0|-?[1-9][0-9]{0,18})$/.test(v)&&BigInt(v)>=-9223372036854775808n&&BigInt(v)<=9223372036854775807n;
 const exact=(v,keys)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const timestamp=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(v)&&Number.isFinite(Date.parse(v));
+function micros(s){const m=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})$/.exec(s);return BigInt(Date.parse(m[1]+m[3]))*1000n+BigInt((m[2]||'').padEnd(6,'0'));}
+const earlier=(a,b)=>micros(a.createdAt)<micros(b.createdAt)||micros(a.createdAt)===micros(b.createdAt)&&a.id.toLowerCase()<b.id.toLowerCase();
 const copy=v=>Object.freeze(JSON.parse(JSON.stringify(v),(_k,x)=>x&&typeof x==='object'?Object.freeze(x):x));
 const error=state=>({state});
 const snapshotKeys=['state','currency','minorUnits','balanceMinor','reservedMinor','availableMinor','funds','spendingRestricted','depositsRestricted','currencyEnabled','commercialEnabled'];
@@ -24,6 +26,7 @@ function ledgerRow(x){return exact(x,['id','createdAt','operation','amountMinor'
 function paymentRow(x){return exact(x,['id','createdAt','status','amountMinor','refundedMinor','updatedAt'])&&typeof x.id==='string'&&uid.test(x.id)&&timestamp(x.createdAt)&&timestamp(x.updatedAt)&&paymentStates.has(x.status)&&amount(x.amountMinor)&&x.amountMinor!=='0'&&amount(x.refundedMinor)&&BigInt(x.refundedMinor)<=BigInt(x.amountMinor);}
 function validPage(x,c,kind,limit,cursor){
  if(!exact(x,['kind','currency','rows','next','commercialEnabled'])||x.kind!==kind||x.currency!==c||x.commercialEnabled!==false||!Array.isArray(x.rows)||x.rows.length>limit||!x.rows.every(kind==='ledger'?ledgerRow:paymentRow)||new Set(x.rows.map(r=>r.id)).size!==x.rows.length||x.rows.some(r=>cursor?.id===r.id))return false;
+ let previous=cursor;for(const row of x.rows){if(previous&&!earlier(row,previous))return false;previous=row;}
  if(x.next===null)return true;
  return x.rows.length===limit&&cursorValid(x.next)&&x.rows.at(-1).id===x.next.id&&x.rows.at(-1).createdAt===x.next.createdAt;
 }
