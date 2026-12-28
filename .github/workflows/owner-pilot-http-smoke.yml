@@ -1,0 +1,16 @@
+name: Owner pilot production public denial smoke
+on:
+  push:
+    branches: ['work/041-gallery-readonly-owner-pilot-20261228']
+    paths: ['.ci/owner-pilot-http-verify.txt']
+permissions:
+  contents: read
+jobs:
+  denied_boundary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node docs/gallery-private-preview/owner-pilot-http-smoke.mjs --owner-pilot-denied-readonly
