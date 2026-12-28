@@ -13,3 +13,26 @@ jobs:
         with:
           persist-credentials: false
       - run: node --test docs/web-interop-preview/*.test.mjs
+
+  legacy-mapping-native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    services:
+      postgres:
+        image: postgres:17.5
+        env:
+          POSTGRES_PASSWORD: isolated-legacy-fixture-only
+          POSTGRES_DB: ravdic_legacy_bridge_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_legacy_bridge_fixture"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Native metadata mapping, no live source or content
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_legacy_bridge_fixture -v ON_ERROR_STOP=1 < docs/web-interop-preview/legacy-chat-bridge-plan.sql
