@@ -1,4 +1,4 @@
-import {mountOwnerWebPilot} from './owner-web-pilot.mjs?v=20261228-047';
+import {mountOwnerWebPilot} from './owner-web-pilot.mjs?v=20261228-048';
 // Deliberately disabled in the release candidate. Enable only in a separately approved exact owner web deployment.
 export const OWNER_PREVIEW_PAGE_ENABLED=false;
 const URL='https://zzjfceazpjpavnyyigek.supabase.co';
