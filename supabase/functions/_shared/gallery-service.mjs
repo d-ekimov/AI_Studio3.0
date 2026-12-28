@@ -118,7 +118,7 @@ export function createGalleryHandler({enabled=false,baseUrl,publishableKey,servi
  return async function handle(request){
   const origin=request.headers.get('origin');
   if(origin&&origin!==allowedOrigin)return reply('denied',403,null);
-  if(request.method==='OPTIONS'){if(!origin||!allowedOrigin)return reply('denied',403,origin);return new Response(null,{status:204,headers:{...safeHeaders(origin),'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'authorization, content-type'}});}
+  if(request.method==='OPTIONS'){if(!origin||!allowedOrigin)return reply('denied',403,origin);return new Response(null,{status:204,headers:{...safeHeaders(origin),'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'authorization, content-type, apikey, cache-control'}});}
   if(!available)return reply('not_enabled',503,origin);
   if(request.method!=='POST')return reply('invalid',405,origin);
   const auth=request.headers.get('authorization')||'';
