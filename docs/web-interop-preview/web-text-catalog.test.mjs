@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createWebTextCatalogPreview} from '../../web-text-catalog-preview.mjs';
 import {mountWebTextCatalog} from '../../web-text-catalog-ui.mjs';
-import {textCatalog} from '../../supabase/functions/genapi/text-catalog.mjs';
+import {textCatalog} from './text-catalog-server-fixture.mjs';
 const owner='10000000-0000-4000-8000-000000000001',other='10000000-0000-4000-8000-000000000002';
 function fixture(){
  const f={id:owner,token:'synthetic',calls:[],next:'aal1',aal:'aal1',result:JSON.parse(JSON.stringify(textCatalog(n=>n==='GENAPI_TEXT_PILOT_USER_IDS'?owner:n==='GENAPI_TEXT_PILOT_MODELS'?'grok-4-6,gpt-4-1-mini':'',owner)))};
