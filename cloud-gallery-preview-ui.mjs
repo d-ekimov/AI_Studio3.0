@@ -4,15 +4,15 @@ const CLOUD_GALLERY_WEB_PREVIEW=false;
 const labels={image:'Изображение',video:'Видео',audio:'Аудио'};
 const messages={not_enabled:'Облачная галерея пока выключена.',denied:'Доступ к облачной галерее не подтверждён.',account_changed:'Аккаунт изменился. Обновите список.',invalid_response:'Ответ сервера не подтверждён.',unknown:'Операция не подтверждена. Не повторяйте автоматически.',unavailable:'Облачная галерея временно недоступна.'};
 function make(doc,tag,text,cls){const e=doc.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
-export function mountWebCloudGallery(root,api,{enabled=false,auth=null,document:doc=globalThis.document,confirmDelete=txt=>globalThis.confirm(txt)}={}){
+export function mountWebCloudGallery(root,api,{enabled=false,writeEnabled=true,auth=null,document:doc=globalThis.document,confirmDelete=txt=>globalThis.confirm(txt)}={}){
  if(!root||enabled!==true||!api)return null;
  root.hidden=false;let epoch=0,busy=false,rows=[],next=null,sources=[],sourceNext=null,view=null,closed=false,subscription;
- const header=make(doc,'h2','Личная облачная галерея'),note=make(doc,'p','Просматривайте и удаляйте личные облачные копии. Сохранение готового результата не запускает новую генерацию.');
+ const header=make(doc,'h2','Личная облачная галерея'),note=make(doc,'p',writeEnabled===true?'Просматривайте и удаляйте личные облачные копии. Сохранение готового результата не запускает новую генерацию.':'Личные облачные копии, только просмотр. Сохранение и удаление выключены.');
  const status=make(doc,'p','Нажмите «Обновить галерею».','connect-state');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
  const tools=make(doc,'div',undefined,'workflow-actions'),gallery=make(doc,'div',undefined,'gallery-private-list'),eligible=make(doc,'div',undefined,'gallery-private-list'),preview=make(doc,'div',undefined,'media-result');
  function button(text,handler){const b=make(doc,'button',text,'outline-btn');b.type='button';b.addEventListener('click',handler);return b;}
  const refresh=button('Обновить галерею',()=>load(false)),more=button('Показать ещё',()=>load(true)),existing=button('Готовые задачи',()=>loadExisting(false)),sourceMore=button('Следующие задачи',()=>loadExisting(true));
- const controls=[refresh,more,existing,sourceMore];tools.append(...controls);
+ const controls=writeEnabled===true?[refresh,more,existing,sourceMore]:[refresh,more];tools.append(...controls);
  function dismiss(){view?.release();view=null;preview.replaceChildren();}
  function message(code){status.textContent=messages[code]||'Операция не подтверждена. Обновите список, не повторяйте автоматически.';}
  function showButtons(){for(const b of controls)b.disabled=busy;more.hidden=next===null;sourceMore.hidden=sourceNext===null;}
@@ -26,7 +26,7 @@ export function mountWebCloudGallery(root,api,{enabled=false,auth=null,document:
   for(const x of rows){
    const card=make(doc,'article',undefined,'media-model-card'), title=make(doc,'strong',rowText(x)), info=make(doc,'small',new Date(x.createdAt).toLocaleString('ru-RU')+' · '+x.bytes+' байт');
    const open=button('Открыть',()=>openItem(x)),remove=button('Удалить облачную копию',()=>removeItem(x));
-   open.disabled=remove.disabled=busy;card.append(title,info,open,remove);gallery.append(card);
+   open.disabled=remove.disabled=busy;card.append(title,info,open);if(writeEnabled===true)card.append(remove);gallery.append(card);
   }
  }
  function renderSources(){
@@ -42,6 +42,7 @@ export function mountWebCloudGallery(root,api,{enabled=false,auth=null,document:
   }catch{if(active(rev))message('unknown');}finally{end(rev);}
  }
  async function loadExisting(morePage){
+  if(writeEnabled!==true)return;
   if(morePage&&sourceNext===null)return;const rev=begin();if(rev===null)return;if(!morePage){sources=[];sourceNext=null;renderSources();}
   try{const r=await api.existing({before:morePage?sourceNext:null});if(!active(rev))return;if(r.state!=='ok'){message(r.state);return;}
    const ids=new Set(sources.map(x=>x.taskId+':'+x.index));if(r.items.some(x=>{const k=x.taskId+':'+x.index;if(ids.has(k))return true;ids.add(k);return false;})){message('invalid_response');return;}
@@ -56,12 +57,13 @@ export function mountWebCloudGallery(root,api,{enabled=false,auth=null,document:
    preview.append(media,button('Закрыть просмотр',dismiss));status.textContent='Файл открыт.';
   }catch{if(active(rev))message('unknown');}finally{end(rev);}
  }
- async function saveItem(x){const rev=begin();if(rev===null)return;
+ async function saveItem(x){if(writeEnabled!==true)return;const rev=begin();if(rev===null)return;
   try{const r=await api.materialize(x.taskId,x.index);if(!active(rev))return;
    if(['ready','identical_ready'].includes(r.state))status.textContent='Копия сохранена. Обновите галерею.';else if(r.state==='not_claimed')status.textContent='Результат уже обработан. Проверьте галерею.';else message(r.state);
   }catch{if(active(rev))message('unknown');}finally{end(rev);}
  }
  async function removeItem(x){
+  if(writeEnabled!==true)return;
   if(busy||closed)return;const requested=epoch;if(!confirmDelete('Удалить личную облачную копию? История генерации и оплаты не изменится.')||requested!==epoch)return;const rev=begin();if(rev===null)return;dismiss();
   try{const r=await api.remove(x.taskId,x.index,true);if(!active(rev))return;if(r.state==='deleted'){rows=rows.filter(y=>y.taskId!==x.taskId||y.index!==x.index);next=null;status.textContent='Облачная копия удалена. Обновите список.';}else message(r.state);
   }catch{if(active(rev))message('unknown');}finally{end(rev);}
