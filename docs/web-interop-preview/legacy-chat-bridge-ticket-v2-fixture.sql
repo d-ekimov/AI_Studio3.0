@@ -64,6 +64,18 @@ DO $t$ DECLARE a uuid:='10000000-0000-4000-8000-000000000001';c uuid:='20000000-
  PERFORM set_config('envelope_fixture.saved_ticket',r::text,false);
 END $t$;
 RESET ROLE;
+UPDATE envelope_fixture.ai_messages SET content='Changed legacy answer' WHERE id='60000000-0000-4000-8000-000000000002';
+SET ROLE envelope_reader;
+DO $t$ DECLARE a uuid:='10000000-0000-4000-8000-000000000001';r jsonb:=current_setting('envelope_fixture.saved_ticket')::jsonb;BEGIN
+ IF envelope_fixture.recheck_ticket(a,r)->>'state'<>'stale' THEN RAISE EXCEPTION 'legacy change not detected'; END IF;
+END $t$;
+RESET ROLE;
+UPDATE envelope_fixture.ai_messages SET content='Synthetic answer' WHERE id='60000000-0000-4000-8000-000000000002';
+SET ROLE envelope_reader;
+DO $t$ DECLARE a uuid:='10000000-0000-4000-8000-000000000001';r jsonb:=current_setting('envelope_fixture.saved_ticket')::jsonb;BEGIN
+ IF envelope_fixture.recheck_ticket(a,r)->>'state'<>'unchanged' OR envelope_fixture.recheck_ticket(a,jsonb_set(r,'{legacyDigest}',to_jsonb(repeat('0',64))))->>'state'<>'stale' THEN RAISE EXCEPTION 'digest tamper/reversion'; END IF;
+END $t$;
+RESET ROLE;
 UPDATE envelope_fixture.ai_mobile_chat_records SET revision=8,payload=jsonb_set(payload,'{messages,1}',to_jsonb('Changed mobile answer'::text)) WHERE user_id='10000000-0000-4000-8000-000000000001' AND id='own-restored-id';
 SET ROLE envelope_reader;
 DO $t$ DECLARE a uuid:='10000000-0000-4000-8000-000000000001';c uuid:='20000000-0000-4000-8000-000000000001';BEGIN
