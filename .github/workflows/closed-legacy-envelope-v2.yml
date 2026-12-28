@@ -1,0 +1,38 @@
+name: Closed legacy envelope draft rehearsal
+on:
+  push:
+    branches: ['work/054-legacy-envelope-closed-draft-20261229']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: isolated-fixture-only
+          POSTGRES_DB: sync_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sync_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Exact draft rollback then isolated application
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          for file in supabase/tests/sync-synthetic-schema.sql supabase/migrations/202611100002_research.sql supabase/tests/cloud-chat-auth-fixture.sql supabase/tests/legacy-envelope-auth-fixture.sql; do
+            docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d sync_fixture < "$file"
+          done
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d sync_fixture < supabase/drafts/ai-legacy-chat-envelope-v2-read-draft.sql
+          [[ "$(docker exec -i "$PG_CONTAINER" psql -X -qAt -U postgres -d sync_fixture -v ON_ERROR_STOP=1 -c "select (to_regnamespace('ravdic_legacy_envelope_private') is null)::text")" == true ]]
+          sed '$s/^ROLLBACK;$/COMMIT;/' supabase/drafts/ai-legacy-chat-envelope-v2-read-draft.sql | docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d sync_fixture
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d sync_fixture < supabase/tests/legacy-envelope-closed-v2.sql
