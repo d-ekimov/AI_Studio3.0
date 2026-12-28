@@ -10,7 +10,7 @@ function fixture(){const f={id:A,token:'synthetic-token-a',current:'aal1',next:'
  f.rpc=async(name,args)=>{f.calls.push([name,args]);const data=typeof f.response==='function'?f.response(name,args):f.response;if(f.mutate)f.mutate();return{data};};return f;}
 test('default off, no calls; verified account and conditional MFA required',async()=>{
  const f=fixture();assert.equal((await createOwnWalletReadPreview(f).snapshot()).state,'not_enabled');assert.equal(f.calls.length,0);
- const c=createOwnWalletReadPreview(f,{enabled:true});f.next='aal2';assert.equal((await c.snapshot()).state,'denied');assert.equal(f.calls.length,0);f.current='aal2';assert.equal((await c.snapshot()).state,'ok');assert.deepEqual(f.calls,[['ravdic_wallet_snapshot_candidate_v1',{p_expected:A,p_currency:'RUB'}]]);
+ const c=createOwnWalletReadPreview(f,{enabled:true});f.next='aal2';assert.equal((await c.snapshot()).state,'denied');assert.equal(f.calls.length,0);f.current='aal2';assert.equal((await c.snapshot()).state,'ok');assert.deepEqual(f.calls,[['ravdic_wallet_snapshot_v1',{p_expected:A,p_currency:'RUB'}]]);
 });
 test('exact money and fund totals; no floats, no legacy balance arithmetic',()=>{
  const x=snapshot();assert.ok(validSnapshot(x,'RUB'));assert.equal(formatMinor(x.balanceMinor,2),'1234567890123.45');assert.equal(formatMinor('-12',2),'-0.12');assert.throws(()=>formatMinor(123,2));

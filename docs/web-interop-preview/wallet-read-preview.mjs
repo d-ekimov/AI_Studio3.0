@@ -52,14 +52,14 @@ export function createOwnWalletReadPreview(client,{enabled=false}={}){
  async function snapshot(c='RUB'){
   if(enabled!==true)return error('not_enabled');if(!currency(c))return error('invalid');
   const b=await start();if(!b)return error('denied');
-  const r=await read(b,'ravdic_wallet_snapshot_candidate_v1',{p_currency:c});if(r.state!=='ok')return r;if(!validSnapshot(r.data,c))return error('invalid_response');return {state:'ok',readOnly:true,data:copy(r.data)};
+  const r=await read(b,'ravdic_wallet_snapshot_v1',{p_currency:c});if(r.state!=='ok')return r;if(!validSnapshot(r.data,c))return error('invalid_response');return {state:'ok',readOnly:true,data:copy(r.data)};
  }
  async function history({currency:c='RUB',kind='ledger',limit=20,maxPages=5,cursor=null}={}){
   if(enabled!==true)return error('not_enabled');if(!currency(c)||!['ledger','payments'].includes(kind)||!Number.isInteger(limit)||limit<1||limit>50||!Number.isInteger(maxPages)||maxPages<1||maxPages>20||(cursor!==null&&!cursorValid(cursor)))return error('invalid');
   const b=await start();if(!b)return error('denied');
   const rows=[],ids=new Set();let next=cursor;
   for(let i=0;i<maxPages;i++){
-   const r=await read(b,'ravdic_wallet_history_candidate_v1',{p_currency:c,p_kind:kind,p_limit:limit,p_before_time:next?.createdAt??null,p_before_id:next?.id??null});
+   const r=await read(b,'ravdic_wallet_history_v1',{p_currency:c,p_kind:kind,p_limit:limit,p_before_time:next?.createdAt??null,p_before_id:next?.id??null});
    if(r.state!=='ok')return r;
    if(!validPage(r.data,c,kind,limit,next))return error('invalid_response');
    for(const row of r.data.rows){if(ids.has(row.id))return error('invalid_response');ids.add(row.id);rows.push(row);}
