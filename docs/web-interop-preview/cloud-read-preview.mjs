@@ -30,9 +30,9 @@ function validWorkspace(kind,v){
  }
  return false;
 }
-export function createCloudReadPreview(client,{enabled=false}={}){
- let epoch=0;
- function invalidate(){epoch++;}
+export function createCloudReadPreview(client,{enabled=false,editEnabled=false,newMutation=()=>crypto.randomUUID()}={}){
+ let epoch=0;const chatCache=new Map(),workspaceCache=new Map();
+ function invalidate(){epoch++;chatCache.clear();workspaceCache.clear();}
  async function bind(){
   try{
    const verified=await client.auth.getUser();const user=verified?.data?.user;
@@ -77,6 +77,7 @@ export function createCloudReadPreview(client,{enabled=false}={}){
    cursor=d.next_after;if(cursor===null)break;
   }
   if(!(await current(b)))return err('account_changed');
+  if(editEnabled===true){for(const x of tombstones)chatCache.delete(x.id);for(const x of rows)chatCache.set(x.id,{b,row:x});}
   return {state:'ok',readOnly:true,rows:copy(rows),tombstones:copy(tombstones),nextAfter:cursor};
  }
  async function readWorkspace(kind){
@@ -85,10 +86,48 @@ export function createCloudReadPreview(client,{enabled=false}={}){
   const b=await start();if(!b)return err('denied');
   const r=await scoped(b,'ai_mobile_workspace_read_v1',{p_kind:kind});if(r.state!=='ok')return r;
   const v=r.data;
-  if(exact(v,['status','kind','revision'])&&v.status==='missing'&&v.kind===kind&&v.revision===0)return {state:'missing',readOnly:true,kind,revision:0};
+  if(exact(v,['status','kind','revision'])&&v.status==='missing'&&v.kind===kind&&v.revision===0){workspaceCache.delete(kind);return {state:'missing',readOnly:true,kind,revision:0};}
   if(!exact(v,['status','kind','revision','payload','mutation_id'])||v.status!=='ready'||v.kind!==kind||!pos(v.revision)||typeof v.mutation_id!=='string'||!uid.test(v.mutation_id)||!validWorkspace(kind,v.payload))return err('invalid_response');
   if(!(await current(b)))return err('account_changed');
+  if(editEnabled===true)workspaceCache.set(kind,{b,row:copy(v)});
   return {state:'ok',readOnly:true,kind,revision:v.revision,mutationId:v.mutation_id,payload:copy(v.payload)};
  }
- return Object.freeze({listChats,readWorkspace,invalidate});
+ function sameBinding(a,b){return a.mark===b.mark&&a.account.id===b.account.id&&a.account.token===b.account.token;}
+ const canonical=v=>v&&typeof v==='object'?(Array.isArray(v)?'['+v.map(canonical).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}'):JSON.stringify(v);
+ async function editChatMetadata(id,revision,changes,{confirmed=false}={}){
+  if(enabled!==true||editEnabled!==true)return err('not_enabled');
+  if(confirmed!==true)return err('consent_required');
+  if(typeof id!=='string'||!rid.test(id)||!pos(revision)||!changes||Array.isArray(changes)||typeof changes!=='object'||!Object.keys(changes).length||Object.keys(changes).some(k=>!['title','pinned','archived'].includes(k)))return err('invalid');
+  if(Object.hasOwn(changes,'title')&&!str(changes.title,200,1)||['pinned','archived'].some(k=>Object.hasOwn(changes,k)&&typeof changes[k]!=='boolean'))return err('invalid');
+  const b=await start(),entry=chatCache.get(id);if(!b||!entry||!sameBinding(b,entry.b)||entry.row.revision!==revision)return err('refresh_required');
+  const payload={...entry.row.payload,...changes};if(!chatPayload(payload,b.account.id,id))return err('invalid');
+  // Consume the cached base before the request. An unknown outcome must be re-read, never automatically retried.
+  chatCache.delete(id);
+  const r=await scoped(b,'ai_mobile_chat_cloud_write_v1',{p_id:id,p_revision:revision,p_payload:payload,p_deleted:false,p_confirmed:false});
+  if(r.state!=='ok')return err(r.state==='account_changed'?'account_changed':'unknown');
+  const x=r.data;
+  if(!exact(x,['status','revision'])||!Number.isSafeInteger(x.revision)||x.revision<0)return err('unknown');
+  if(['conflict','deleted','deleting'].includes(x.status))return {state:x.status,revision:x.revision};
+  if(x.status==='saved'&&x.revision===revision+1||x.status==='replayed'&&x.revision>=revision)return {state:x.status,revision:x.revision};
+  return err('unknown');
+ }
+ async function setTaskDone({kind,revision,index,projectId=null,done,confirmed=false}={}){
+  if(enabled!==true||editEnabled!==true)return err('not_enabled');
+  if(confirmed!==true)return err('consent_required');
+  if(!['projects','tasks'].includes(kind)||!pos(revision)||!Number.isSafeInteger(index)||index<0||typeof done!=='boolean'||(kind==='projects'?typeof projectId!=='string'||!str(projectId,128,1):projectId!==null))return err('invalid');
+  const b=await start(),entry=workspaceCache.get(kind);if(!b||!entry||!sameBinding(b,entry.b)||entry.row.revision!==revision)return err('refresh_required');
+  const payload=JSON.parse(JSON.stringify(entry.row.payload));
+  if(kind==='tasks'){
+   if(index>=payload.names.length)return err('invalid');const ids=new Set(payload.done);if(done)ids.add(index);else ids.delete(index);payload.done=[...ids].sort((a,b)=>a-b);
+  }else{const p=payload.find(x=>x.id===projectId);if(!p||index>=p.tasks.length)return err('invalid');p.tasks[index].done=done;}
+  if(!validWorkspace(kind,payload))return err('invalid');
+  const mutation=newMutation();if(typeof mutation!=='string'||!uid.test(mutation))return err('invalid');
+  workspaceCache.delete(kind);
+  const r=await scoped(b,'ai_mobile_workspace_write_v1',{p_kind:kind,p_revision:revision,p_mutation:mutation,p_payload:payload});
+  if(r.state!=='ok')return err(r.state==='account_changed'?'account_changed':'unknown');
+  const x=r.data;if(exact(x,['status','revision'])&&x.status==='conflict'&&Number.isSafeInteger(x.revision)&&x.revision>=0)return {state:'conflict',revision:x.revision};
+  if(!exact(x,['status','kind','revision','payload','mutation_id'])||x.status!=='saved'||x.kind!==kind||x.revision!==revision+1||x.mutation_id!==mutation||!validWorkspace(kind,x.payload)||canonical(x.payload)!==canonical(payload))return err('unknown');
+  return {state:'saved',revision:x.revision};
+ }
+ return Object.freeze({listChats,readWorkspace,invalidate,...(editEnabled===true?{editChatMetadata,setTaskDone}:{})});
 }
