@@ -38,3 +38,12 @@ test('read-only gallery pilot rejects source/import/delete before any request an
  mountWebCloudGallery(root,{list:async()=>({state:'ok',rows:[row],next:null}),invalidate(){},close(){}},{enabled:true,writeEnabled:false,document:doc});
  await find(root,'Обновить галерею').click();assert.equal(find(root,'Удалить облачную копию'),undefined);assert.equal(find(root,'Готовые задачи'),undefined);assert.ok(find(root,'Открыть'));
 });
+
+test('single gate both modes authorizes once and timeout blocks late result',async()=>{
+ const f=fixture(),root=new El('section');let resolveAuth,opened=0,invalidations=0;
+ const gate={invalidate(){invalidations++;},authorize:()=>new Promise(r=>resolveAuth=r),authorized:async()=>true};
+ mountOwnerWebPilot(root,f,{enabled:true,mode:'both',timeoutMs:5,document:doc,gateFactory:()=>gate,viewFactory:()=>{opened++;return [];}});
+ const button=find(root,'Открыть закрытые функции');await button.click();assert.equal(button.disabled,false);assert.ok(find(root,'Сервер не ответил. Повторите проверку доступа.'));assert.equal(opened,0);assert.ok(invalidations>=2);resolveAuth({state:'ok'});await new Promise(r=>setTimeout(r,5));assert.equal(opened,0);
+ gate.authorize=async()=>({state:'ok'});await button.click();assert.equal(opened,1);
+});
+test('no session denies before calling remote getUser, MFA or wallet',async()=>{const f=fixture();f.auth.getSession=async()=>({data:{session:null}});f.auth.getUser=async()=>{throw Error('unexpected network')};const g=createOwnerWebPilotGate(f,{enabled:true});assert.equal((await g.authorize()).state,'denied');assert.equal(f.calls.length,0);});
