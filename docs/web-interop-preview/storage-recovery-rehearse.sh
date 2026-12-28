@@ -13,7 +13,7 @@ c1=20000000-0000-4000-8000-000000000001;c2=20000000-0000-4000-8000-000000000002;
 f1="$a/chat/$c1/40000000-0000-4000-8000-000000000001.bin"; f2="$a/chat/$c2/40000000-0000-4000-8000-000000000002.bin"; f3="$b/chat/$c3/40000000-0000-4000-8000-000000000003.bin"
 mkdir -p "$root/$(dirname "$f1")" "$root/$(dirname "$f2")" "$root/$(dirname "$f3")"
 printf KEEP_A > "$root/$f1";printf DELETE_A > "$root/$f2";printf KEEP_B > "$root/$f3"
-manifest(){ p "$1" -c "select coalesce(jsonb_agg(to_jsonb(o) order by path),'[]'::jsonb) from recovery_fixture.objects" > "$2"; }
+manifest(){ p "$1" -c "select coalesce(jsonb_agg(to_jsonb(o) order by path),'[]'::jsonb) from recovery_fixture.objects o" > "$2"; }
 rows(){ p "$1" -c "select encode(sha256(convert_to(jsonb_build_object('chats',(select jsonb_agg(to_jsonb(c) order by id) from recovery_fixture.chats c),'messages',(select jsonb_agg(to_jsonb(m) order by id) from recovery_fixture.messages m),'objects',(select jsonb_agg(to_jsonb(o) order by path) from recovery_fixture.objects o))::text,'UTF8')),'hex')"; }
 manifest "$src" "$tmp/manifest.json"; before="$(rows "$src")"; python3 docs/web-interop-preview/storage-recovery-verify.py verify "$root" "$tmp/manifest.json"
 cp -a "$root/." "$archive/";cp -a "$archive/." "$restored/"
