@@ -58,7 +58,7 @@ test('gateway preflight supports exact client headers only on configured origin'
  const allowedOrigin='https://studio.example.invalid';
  const gateway=createGalleryHandler({enabled:false,baseUrl,publishableKey,serviceRoleKey:'fixture-service-key',allowedOrigin});
  const req=origin=>new Request(baseUrl+'/functions/v1/ai-studio-gallery-preview',{method:'OPTIONS',headers:{origin,'access-control-request-method':'POST','access-control-request-headers':'authorization,content-type,apikey,cache-control'}});
- const ok=await gateway(req(allowedOrigin));assert.equal(ok.status,204);assert.equal(ok.headers.get('access-control-allow-origin'),allowedOrigin);
+ const ok=await gateway(req(allowedOrigin));assert.equal(ok.status,204);assert.equal(ok.headers.get('access-control-allow-origin'),allowedOrigin);assert.ok(ok.headers.get('access-control-expose-headers').includes('content-encoding'));assert.ok(ok.headers.get('access-control-expose-headers').includes('x-content-type-options'));
  for(const h of ['authorization','content-type','apikey','cache-control'])assert.ok(ok.headers.get('access-control-allow-headers').split(',').map(x=>x.trim()).includes(h));
  assert.equal((await gateway(req('https://wrong.invalid'))).status,403);
 });
@@ -68,4 +68,12 @@ test('existing result list projects only safe metadata without exposing provider
  const x=setup(body=>json({jobs:[j],nextBefore:null}));
  const out=await x.api.existing();assert.equal(out.state,'ok');assert.deepEqual(out.items,[{taskId:task,index:0,kind:'image',model:'fixture',createdAt:0}]);assert.deepEqual(x.calls,[{action:'media-task-list'}]);assert.ok(!JSON.stringify(out).includes('private'));
  const invalid=setup(()=>json({jobs:[{...j,id:'wrong'}],nextBefore:null}));assert.equal((await invalid.api.existing()).state,'invalid_response');
+});
+
+test('encoded response uses bounded decoded body and exact MIME, identity mismatch is rejected',async()=>{
+ const x=setup(()=>new Response(JSON.stringify({state:'ok',rows:[],next:null}),{headers:{'content-type':'application/json','content-encoding':'gzip','content-length':'56'}}));assert.equal((await x.api.list()).state,'ok');
+ const img=setup(()=>image({'content-encoding':'gzip','content-length':'45'}));assert.equal((await img.api.open(row())).state,'ok');
+ const bad=setup(()=>image({'content-length':'45'}));assert.equal((await bad.api.open(row())).state,'unknown');
+ const unsupported=setup(()=>image({'content-encoding':'unknown'}));assert.equal((await unsupported.api.open(row())).state,'unknown');
+ const bomb=setup(()=>new Response('x'.repeat(300000),{headers:{'content-encoding':'gzip','content-length':'31'}}));assert.equal((await bomb.api.list()).state,'unknown');
 });

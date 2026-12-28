@@ -54,13 +54,15 @@ export function createWebCloudGalleryPreview(client,{enabled=false,baseUrl,publi
   try{
    const r=await fetcher(target==='existing'?url.replace('/functions/v1/ai-studio-gallery-preview','/functions/v1/genapi'):url,{method:'POST',headers:{apikey:publishableKey,Authorization:'Bearer '+b.token,'Content-Type':'application/json','Cache-Control':'no-store'},body:JSON.stringify(payload),credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(45000)});
    if(!(await current(b)))return {state:'account_changed'};
-   const bound=r.ok?max:65536,len=r.headers.get('content-length');
-   if(len!==null&&(!/^\d{1,10}$/.test(len)||Number(len)>bound)||!r.body)invalid();
+   const bound=r.ok?max:65536,len=r.headers.get('content-length'),coding=(r.headers.get('content-encoding')||'identity').trim().toLowerCase();
+   // Browser fetch exposes decoded bytes; Content-Length is wire size for encoded bodies.
+   const encoded=['gzip','br','deflate'].includes(coding),wireBound=encoded?bound+65536:bound;
+   if(!encoded&&coding!=='identity'||len!==null&&(!/^\d{1,10}$/.test(len)||Number(len)>wireBound)||!r.body)invalid();
    const read=r.body.getReader(),chunks=[];let total=0;
    try{for(;;){const {done,value}=await read.read();if(done)break;if(b.mark!==epoch||total+value.length>bound)invalid();chunks.push(value);total+=value.length;}}
    catch(e){await read.cancel().catch(()=>{});throw e;}finally{read.releaseLock();}
    if(!(await current(b)))return {state:'account_changed'};
-   if(len!==null&&total!==Number(len))invalid();
+   if(!encoded&&len!==null&&total!==Number(len))invalid();
    const bytes=new Uint8Array(total);let i=0;for(const c of chunks){bytes.set(c,i);i+=c.length;}
    return {state:'ok',status:r.status,headers:r.headers,bytes};
   }catch{return {state:b.mark!==epoch?'account_changed':'unknown'};}
