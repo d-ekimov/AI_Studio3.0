@@ -1,0 +1,26 @@
+name: Bounded wait and real SDK authenticated owner fixture
+on:
+  push:
+    branches: ['work/049-owner-web-network-deadline-20261229']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node --test tests/owner-preview-page.test.mjs docs/web-interop-preview/owner-web-pilot.test.mjs
+      - name: Real Supabase SDK browser with synthetic authenticated session and MFA
+        shell: bash
+        run: |
+          set -euo pipefail
+          browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/fixture-owner-http.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..20}; do if curl -fsS http://127.0.0.1:8765/docs/web-owner-release/bound-gate-sdk-fixture.html >/dev/null; then break; fi; sleep .2; done
+          "$browser" --headless --no-sandbox --disable-gpu --disable-background-networking --disable-component-update --virtual-time-budget=20000 --dump-dom http://127.0.0.1:8765/docs/web-owner-release/bound-gate-sdk-fixture.html > /tmp/bound-gate-fixture.html
+          grep -o '<pre id="result">[^<]*</pre>' /tmp/bound-gate-fixture.html
+          grep -q '<pre id="result">DIRECT_WALLET_REAL_SDK_LOCK_BYPASS_PASS</pre>' /tmp/bound-gate-fixture.html

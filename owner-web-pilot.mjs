@@ -50,7 +50,7 @@ export function createOwnerWebPilotGate(client,{enabled=false,walletFetch=global
  async function authorized(){const a=active;return a!==null&&await current(a)&&active===a;}
  return {authorize,authorized,invalidate};
 }
-export function mountOwnerWebPilot(root,client,{enabled=false,mode='studio',document:doc=globalThis.document,gateFactory=createOwnerWebPilotGate,viewFactory=defaultViews,timeoutMs=15000}={}){
+export function mountOwnerWebPilot(root,client,{enabled=false,mode='studio',document:doc=globalThis.document,gateFactory=createOwnerWebPilotGate,viewFactory=defaultViews,timeoutMs=60000}={}){
  if(!root||!client||enabled!==true||!['studio','account','both'].includes(mode))return null;
  const el=(tag,text)=>{const e=doc.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
  let epoch=0,busy=false,closed=false,controllers=[],sub;
@@ -58,7 +58,7 @@ export function mountOwnerWebPilot(root,client,{enabled=false,mode='studio',docu
  function clear(){epoch++;busy=false;gate.invalidate();for(const c of controllers)c?.close();controllers=[];panel.replaceChildren();panel.hidden=true;open.disabled=false;status.textContent='Данные очищены. Подтвердите доступ заново.';}
  async function start(){
   if(busy||closed)return;clear();const mark=epoch;busy=true;open.disabled=true;status.textContent='Проверяем доступ на сервере…';
-  const steps={session:'сеанса',identity:'аккаунта',mfa:'двухэтапной защиты',wallet:'доступа к кошельку'};let last='сеанса',finished=false,timer;const progress=x=>{if(!finished&&mark===epoch&&steps[x]){last=steps[x];status.textContent='Проверка '+last+'…';}};
+  const steps={session:'сеанса',identity:'аккаунта',mfa:'двухэтапной защиты',wallet:'доступа к кошельку'};let last='сеанса',finished=false,timer;const progress=x=>{if(!finished&&mark===epoch&&steps[x]){last=steps[x];status.textContent='Проверка '+last+'… (до '+Math.ceil(timeoutMs/1000)+' сек.)';}};
   try{const r=await Promise.race([ (async()=>{const a=await gate.authorize(progress);if(a.state!=='ok')return a;return {state:(await gate.authorized())?'ok':'denied'};})(),new Promise(resolve=>{timer=setTimeout(()=>resolve({state:'timeout'}),timeoutMs);})]);finished=true;if(closed||mark!==epoch)return;
    if(r.state==='timeout'){gate.invalidate();status.textContent='Сервер не ответил при проверке '+last+'. Повторите проверку доступа.';return;}
    if(r.state==='no_session'){status.textContent='Вход не найден. Войдите в Google-аккаунт и вернитесь сюда.';return;}
