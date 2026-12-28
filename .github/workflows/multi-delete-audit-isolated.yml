@@ -1,0 +1,45 @@
+name: Native multi delete audit isolated rehearsal
+on:
+  push:
+    branches: ['work/044-multi-delete-audit-20261228']
+permissions:
+  contents: read
+jobs:
+  native-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17.5
+        env:
+          POSTGRES_PASSWORD: isolated-multi-audit-only
+          POSTGRES_DB: ravdic_multi_delete_audit_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_multi_delete_audit_fixture"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Real existing multi transitions and minimal audit fixture
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql_fixture(){ docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_multi_delete_audit_fixture -v ON_ERROR_STOP=1 "$@"; }
+          [[ "$(psql_fixture -qAt -c "select current_database()||':'||(inet_server_addr() is null)::text")" == 'ravdic_multi_delete_audit_fixture:true' ]]
+          psql_fixture -c "create role anon; create role authenticated; create role service_role bypassrls; create schema auth; create table auth.users(id uuid primary key); insert into auth.users values ('00000000-0000-0000-0000-000000000001'),('00000000-0000-0000-0000-000000000011'),('00000000-0000-0000-0000-000000000021');"
+          for f in supabase/migrations/20261227000[1-8]_multi_*.sql; do psql_fixture < "$f"; done
+          psql_fixture < tests/multi-owner-smoke.sql
+          psql_fixture < tests/multi-041-legacy-seed.sql
+          psql_fixture < supabase/drafts/041_multi_stabilization.sql
+          psql_fixture < tests/multi-041-smoke.sql
+          psql_fixture < tests/multi-041-legacy-check.sql
+          psql_fixture < tests/multi-delete-audit-fixture.sql
+          psql_fixture < supabase/drafts/044_multi_delete_unknown_audit_draft.sql
+          [[ "$(psql_fixture -qAt -c "select (to_regnamespace('ravdic_multi_delete_audit_private') is null)::text")" == true ]]
+          sed '$s/^ROLLBACK;$/COMMIT;/' supabase/drafts/044_multi_delete_unknown_audit_draft.sql | psql_fixture
+          psql_fixture < tests/multi-delete-audit-cases.sql
