@@ -1,0 +1,15 @@
+name: Live owner gallery anonymous CORS checks
+on:
+  push:
+    branches: ['work/045-gallery-owner-web-origin-20261228']
+    paths: ['docs/gallery-private-preview/live-owner-web-cors-smoke.mjs']
+permissions:
+  contents: read
+jobs:
+  read-only-http:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node docs/gallery-private-preview/live-owner-web-cors-smoke.mjs
