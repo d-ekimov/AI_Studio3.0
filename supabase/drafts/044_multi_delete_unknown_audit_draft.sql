@@ -57,7 +57,7 @@ begin
  perform ravdic_multi_delete_audit_private.retain_unknown(p_user,p_chats);
  delete from public.multi_memory_chats where id=any(p_chats) and user_id=p_user;
  get diagnostics n=row_count;return n;
-end $function$
+end $function$;
 
 REVOKE ALL ON FUNCTION public.multi_041_delete(uuid,uuid[]) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.multi_041_delete(uuid,uuid[]) TO service_role;
