@@ -39,7 +39,7 @@ async function setup(options={}){
   throw Error('unexpected path '+path);
  };
  const sourceFetch=async (u,init)=>{sources.push(u);assert.equal(u,source);assert.equal(init.method,'GET');const h=new Headers(init.headers);assert.equal(h.get('authorization'),null);assert.equal(h.get('apikey'),null);return image();};
- const handler=createGalleryHandler({enabled:options.enabled!==false,baseUrl:base,publishableKey:pub,serviceRoleKey:srv,fetcher,sourceFetch,allowedOrigin:'https://studio.example.invalid'});
+ const handler=createGalleryHandler({enabled:options.enabled!==false,readOnly:options.readOnly===true,baseUrl:base,publishableKey:pub,serviceRoleKey:srv,fetcher,sourceFetch,allowedOrigin:'https://studio.example.invalid'});
  return {handler,calls,sources};
 }
 test('disabled gate makes no network calls; invalid origin and forged owner are rejected',async()=>{
@@ -73,4 +73,12 @@ test('deletion explicit consent, 404 absence required before native tombstone',a
  const y=await setup({deleted500:true});assert.equal((await y.handler(req({action:'remove',taskId:task,index:0,confirmed:true}))).status,409);assert.ok(!y.calls.some(c=>c.path.includes('complete_delete')));
  const legacy=await setup({deletedLegacy404:true});assert.equal((await legacy.handler(req({action:'remove',taskId:task,index:0,confirmed:true}))).status,200);
  const wrongBucket=await setup({deletedBucket404:true});assert.equal((await wrongBucket.handler(req({action:'remove',taskId:task,index:0,confirmed:true}))).status,409);assert.ok(!wrongBucket.calls.some(c=>c.path.includes('complete_delete')));
+});
+
+test('read-only pilot denies copy and confirmed delete before worker or source calls',async()=>{
+ const x=await setup({readOnly:true});
+ for(const action of ['materialize','remove']){const r=await x.handler(req({action,taskId:task,index:0,...(action==='remove'?{confirmed:true}:{})}));assert.equal(r.status,403);assert.deepEqual(await r.json(),{state:'read_only'});}
+ assert.equal(x.sources.length,0);assert.ok(!x.calls.some(c=>c.path.includes('worker')||c.path.includes('/storage/')));
+ assert.equal((await x.handler(req({action:'list',limit:10,cursor:null}))).status,200);
+ assert.equal((await x.handler(req({action:'read',taskId:task,index:0}))).status,200);
 });

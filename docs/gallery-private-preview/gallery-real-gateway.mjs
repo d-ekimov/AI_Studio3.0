@@ -33,12 +33,17 @@ async function transport(u,init){
 }
 async function source(u,init){const url=new URL(u);assert.ok([sourceA,sourceB].includes(url.href));assert.equal(init.method,'GET');const h=new Headers(init.headers);assert.equal(h.get('authorization'),null);assert.equal(h.get('apikey'),null);sources.push(url.href);return new Response(bytes,{status:200,headers:{'content-type':'image/png','content-length':String(bytes.length)}});}
 const handler=createGalleryHandler({enabled:true,baseUrl:BASE,publishableKey:publishable,serviceRoleKey:service,fetcher:transport,sourceFetch:source});
-function invoke(user,body){return handler(new Request(BASE+'/functions/v1/ai-studio-gallery-preview',{method:'POST',headers:{authorization:'Bearer '+user.access_token,'content-type':'application/json'},body:JSON.stringify(body)}));}
+const readOnlyHandler=createGalleryHandler({enabled:true,readOnly:true,baseUrl:BASE,publishableKey:publishable,serviceRoleKey:service,fetcher:transport,sourceFetch:source});
+function invoke(user,body,route=handler){return route(new Request(BASE+'/functions/v1/ai-studio-gallery-preview',{method:'POST',headers:{authorization:'Bearer '+user.access_token,'content-type':'application/json'},body:JSON.stringify(body)}));}
 function direct(tok,path,method='GET',body){return fetch(STORAGE+path,{method,headers:{...(tok?{Authorization:'Bearer '+tok}:{}),...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});}
 const list={action:'list',limit:1,cursor:null},materialize={action:'materialize',taskId:task,index:0},read={action:'read',taskId:task,index:0};
 let r=await invoke(a,list);assert.equal(r.status,403);assert.equal(sources.length,0);pass('real authenticated user denied while server flag disabled');
 sql("update ravdic_media_gallery_private.control set mode='pilot' where singleton;insert into ravdic_media_gallery_private.pilot_accounts values('"+a.id+"');");
 r=await invoke(b,materialize);assert.equal(r.status,403);assert.equal(sources.length,0);pass('nonpilot cannot access source or private object');
+r=await invoke(a,list,readOnlyHandler);assert.equal(r.status,200);assert.equal((await r.json()).rows.length,0);
+r=await invoke(b,list,readOnlyHandler);assert.equal(r.status,403);
+for(const body of [materialize,{action:'remove',taskId:task,index:0,confirmed:true}]){r=await invoke(a,body,readOnlyHandler);assert.equal(r.status,403);assert.deepEqual(await r.json(),{state:'read_only'});}
+assert.equal(sources.length,0);assert.equal(sql('select count(*) from ravdic_media_gallery_private.assets'),'0');pass('actual owner-only read-only pilot lists empty and refuses both mutations without creating assets');
 r=await invoke(a,materialize);assert.equal(r.status,200,'real materialization HTTP '+r.status);assert.equal((await r.json()).state,'ready');assert.deepEqual(sources,[sourceA]);pass('real local native claim and actual private upload verified by bytes');
 const keyA=a.id+'/'+task+'/0/'+sha+'.png',keyB=b.id+'/'+task+'/0/'+sha+'.png';
 r=await invoke(a,list);assert.equal(r.status,200);let page=await r.json();assert.equal(page.rows.length,1);assert.equal(page.rows[0].userChargeMinor,null);assert.equal(page.next,null);assert.ok(!JSON.stringify(page).includes('https://')&&!JSON.stringify(page).includes('objectKey'));pass('real own list returns bounded safe metadata without URLs');

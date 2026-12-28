@@ -1,7 +1,7 @@
 name: Genuine local private gallery gateway rehearsal
 on:
   push:
-    branches: ['work/041-private-gallery-preview-20261228']
+    branches: ['work/041-private-gallery-preview-20261228','work/041-gallery-readonly-owner-pilot-20261228']
 permissions:
   contents: read
 jobs:

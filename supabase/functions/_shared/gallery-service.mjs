@@ -59,7 +59,7 @@ function safePage(data,limit){
  if(data.next!==null){if(!validCursor(data.next)||data.rows.length!==limit)fail();const last=data.rows.at(-1);if(last.taskId!==data.next.taskId||last.index!==data.next.index||last.createdAt!==data.next.createdAt)fail();}
  return data;
 }
-export function createGalleryHandler({enabled=false,baseUrl,publishableKey,serviceRoleKey,allowedOrigin=null,fetcher=fetch,sourceFetch=fetch}={}){
+export function createGalleryHandler({enabled=false,readOnly=false,baseUrl,publishableKey,serviceRoleKey,allowedOrigin=null,fetcher=fetch,sourceFetch=fetch}={}){
  let base=null;try{base=originBase(baseUrl);}catch{}
  const available=enabled===true&&base&&typeof publishableKey==='string'&&publishableKey.length>5&&typeof serviceRoleKey==='string'&&serviceRoleKey.length>5&&publishableKey!==serviceRoleKey;
  function headers(token,key){return {apikey:key,Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json'};}
@@ -137,6 +137,7 @@ export function createGalleryHandler({enabled=false,baseUrl,publishableKey,servi
     return reply('ok',200,origin,{state:'ok',...page});
    }
    if(!['materialize','read','remove'].includes(body?.action)||!exact(body,body.action==='remove'?['action','taskId','index','confirmed']:['action','taskId','index'])||!TASK.test(body.taskId||'')||!validIndex(body.index))return reply('invalid',400,origin);
+   if(readOnly===true&&body.action!=='read')return reply('read_only',403,origin);
    if(body.action==='remove'&&body.confirmed!==true)return reply('consent_required',400,origin);
    const worker=createPrivateGalleryPreview({enabled:true,authorize,store:scopedStore(ctx),privateStorage:privateStorage(ctx),fetcher:sourceFetch});
    const scope={owner:ctx.owner,task:body.taskId,index:body.index};
