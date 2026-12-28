@@ -1,0 +1,32 @@
+name: Native backup restore with Storage bytes and deletion replay
+on:
+  push:
+    branches: ['work/058-application-storage-recovery-20261229']
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: isolated-storage-fixture-only
+          POSTGRES_DB: ravdic_storage_recovery_source
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_storage_recovery_source"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Native pg_dump, byte verification, isolated restore and deletion replay
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d ravdic_storage_recovery_source < docs/web-interop-preview/storage-recovery-fixture.sql
+          bash docs/web-interop-preview/storage-recovery-rehearse.sh
