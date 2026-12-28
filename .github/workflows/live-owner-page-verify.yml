@@ -1,0 +1,31 @@
+name: Verify live closed owner preview on Pages
+on:
+  push:
+    branches: ['work/045-owner-web-release-thin-20261228']
+    paths: ['docs/web-owner-release/live-owner-page-smoke.mjs']
+permissions:
+  contents: read
+jobs:
+  live-read-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: '47fc6d2359f5e06f8b701a43656efcce8e493e56'
+          path: live-source
+          persist-credentials: false
+      - run: node docs/web-owner-release/live-owner-page-smoke.mjs
+      - name: Anonymous real browser checks closed gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          profile="$(mktemp -d)"
+          "$browser" --headless --no-sandbox --disable-gpu --disable-background-networking --disable-component-update --remote-debugging-port=9223 --user-data-dir="$profile" about:blank >/tmp/owner-browser.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$profile"' EXIT
+          node docs/web-owner-release/live-owner-browser-smoke.mjs
