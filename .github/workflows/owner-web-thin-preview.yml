@@ -1,0 +1,27 @@
+name: Thin owner web release candidate
+on:
+  push:
+    branches: ['work/045-owner-web-release-thin-20261228']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node --test tests/owner-preview-page.test.mjs docs/web-interop-preview/owner-web-pilot.test.mjs
+      - name: Actual browser confirms disabled standalone page without external SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/owner-preview-http.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..20}; do if curl -fsS http://127.0.0.1:8765/owner-preview.html >/dev/null; then break; fi; sleep .2; done
+          "$browser" --headless --no-sandbox --disable-gpu --disable-background-networking --disable-component-update --virtual-time-budget=5000 --dump-dom http://127.0.0.1:8765/owner-preview.html > /tmp/owner-preview-dom.html
+          grep -q 'Закрытая версия пока выключена' /tmp/owner-preview-dom.html
+          echo OWNER_WEB_THIN_DISABLED_BROWSER_PASS
