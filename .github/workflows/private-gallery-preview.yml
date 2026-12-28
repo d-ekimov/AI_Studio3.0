@@ -35,3 +35,17 @@ jobs:
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_gallery_fixture -v ON_ERROR_STOP=1 < docs/gallery-private-preview/gallery.sql && docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_gallery_fixture -v ON_ERROR_STOP=1 < docs/gallery-private-preview/gallery-cases.sql
+
+      - name: Rehearse disabled native gallery rollout and scoped server/client gates
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql_fixture(){ docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_gallery_fixture -v ON_ERROR_STOP=1 "$@"; }
+          [[ "$(psql_fixture -qAt -c "select current_database()||':'||(inet_server_addr() is null)::text")" == 'ravdic_gallery_fixture:true' ]]
+          psql_fixture < docs/gallery-private-preview/gallery-rollout-fixture.sql
+          psql_fixture < docs/gallery-private-preview/gallery-rollout-draft.sql
+          [[ "$(psql_fixture -qAt -c "select (to_regnamespace('ravdic_media_gallery_private') is null and not exists(select 1 from storage.buckets where id='ai-studio-private-gallery'))::text")" == true ]]
+          sed '$s/^ROLLBACK;$/COMMIT;/' docs/gallery-private-preview/gallery-rollout-draft.sql | psql_fixture
+          psql_fixture < docs/gallery-private-preview/gallery-rollout-cases.sql
