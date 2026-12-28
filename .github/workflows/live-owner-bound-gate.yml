@@ -1,0 +1,30 @@
+name: Verify live bounded owner session and anonymous refusal
+on:
+  push:
+    branches: ['work/047-owner-web-bound-single-rpc-20261228']
+    paths: ['docs/web-owner-release/owner-bound-gate-live-browser.mjs']
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: '23eab3bcf3b19fbfe8a7b5867516471559616d85'
+          path: live-source
+          persist-credentials: false
+      - run: node docs/web-owner-release/live-owner-page-smoke.mjs
+      - name: Real live browser single gate and anonymous refusal
+        run: |
+          set -euo pipefail
+          browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          profile="$(mktemp -d)"
+          "$browser" --headless --no-sandbox --disable-gpu --disable-background-networking --disable-component-update --remote-debugging-port=9223 --user-data-dir="$profile" about:blank >/tmp/single-gate-live.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$profile" 2>/dev/null || true' EXIT
+          node docs/web-owner-release/owner-bound-gate-live-browser.mjs
