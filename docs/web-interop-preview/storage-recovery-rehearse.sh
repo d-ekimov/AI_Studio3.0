@@ -26,6 +26,25 @@ python3 docs/web-interop-preview/storage-recovery-verify.py verify "$restored" "
 # Negative bytes integrity checks are real local fixture mutations only.
 printf CORRUPT > "$restored/$f1"; if python3 docs/web-interop-preview/storage-recovery-verify.py verify "$restored" "$tmp/restored-manifest.json"; then exit 1; fi
 cp "$archive/$f1" "$restored/$f1";python3 docs/web-interop-preview/storage-recovery-verify.py verify "$restored" "$tmp/restored-manifest.json"
+# Wrong owner, duplicate path and escape metadata, plus missing or symlinked bytes.
+python3 - "$tmp/restored-manifest.json" "$tmp" <<'PY'
+import json,sys,copy
+from pathlib import Path
+rows=json.loads(Path(sys.argv[1]).read_text());root=Path(sys.argv[2])
+bad=copy.deepcopy(rows);bad[0]['user_id']='10000000-0000-4000-8000-000000000002';(root/'wrong-owner.json').write_text(json.dumps(bad))
+bad=copy.deepcopy(rows);bad[0]['path']='../escape.bin';(root/'escape.json').write_text(json.dumps(bad))
+(root/'duplicate.json').write_text(json.dumps(rows+[rows[0]]))
+PY
+for bad in wrong-owner escape duplicate; do
+ if python3 docs/web-interop-preview/storage-recovery-verify.py verify "$restored" "$tmp/$bad.json";then exit 1;fi
+done
+mv "$restored/$f1" "$tmp/missing-bytes"
+if python3 docs/web-interop-preview/storage-recovery-verify.py verify "$restored" "$tmp/restored-manifest.json";then exit 1;fi
+ln -s "$tmp/missing-bytes" "$restored/$f1"
+if python3 docs/web-interop-preview/storage-recovery-verify.py verify "$restored" "$tmp/restored-manifest.json";then exit 1;fi
+rm -- "$restored/$f1";mv "$tmp/missing-bytes" "$restored/$f1"
+python3 docs/web-interop-preview/storage-recovery-verify.py verify "$restored" "$tmp/restored-manifest.json"
+
 # After capture, a synthetic owner deletes one chat on live source; journal highwater advances 0 -> 1.
 p "$src" -c "begin;insert into recovery_fixture.deletion_journal values(1,'$a','$c2','chat-attachments','$f2');delete from recovery_fixture.chats where id='$c2' and user_id='$a';commit;"
 rm -- "$root/$f2"
