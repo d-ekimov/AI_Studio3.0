@@ -3,7 +3,7 @@ const OWNER=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TASK=/^[0-9a-f]{32}$/,SHA=/^[0-9a-f]{64}$/;
 const HOSTS=new Set(['api.gen-api.ru','gen-api.storage.yandexcloud.net']);
 const MIME=Object.freeze({image:Object.freeze({'image/png':'png','image/jpeg':'jpg','image/webp':'webp'}),video:Object.freeze({'video/mp4':'mp4'}),audio:Object.freeze({'audio/mpeg':'mp3'})});
-const LIMIT=Object.freeze({image:10485760,video:67108864,audio:20971520});
+const LIMIT=Object.freeze({image:10485760,video:48000000,audio:20971520});
 const fail=state=>({state});
 const validScope=(owner,task,index)=>typeof owner==='string'&&OWNER.test(owner)&&typeof task==='string'&&TASK.test(task)&&Number.isInteger(index)&&index>=0&&index<=7;
 const digest=async b=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b))).map(x=>x.toString(16).padStart(2,'0')).join('');

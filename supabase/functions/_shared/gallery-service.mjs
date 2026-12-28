@@ -4,7 +4,7 @@ import {createPrivateGalleryPreview} from './private-gallery-preview.mjs';
 const ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TASK=/^[0-9a-f]{32}$/,SHA=/^[0-9a-f]{64}$/;
 const BUCKET='ai-studio-private-gallery';
-const MAX=67108864;
+const MAX=48000000;
 const own=(x,k)=>Object.hasOwn(x,k);
 const exact=(x,keys)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>own(x,k));
 const validIndex=x=>Number.isInteger(x)&&x>=0&&x<=7;
@@ -21,6 +21,21 @@ async function bytesBounded(response,max,minimum=0){
  const out=new Uint8Array(total);let off=0;for(const c of chunks){out.set(c,off);off+=c.length;}return out;
 }
 async function jsonBounded(response,max=262144){if(!response.ok)fail();return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await bytesBounded(response,max)));}
+async function storageError(response){
+ try{return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await bytesBounded(response,8192)));}catch{return null;}
+}
+function missingObject(status,e){
+ if(![400,404].includes(status)||!e||typeof e!=='object')return false;
+ if(e.code==='NoSuchKey')return true;
+ const code=String(e.statusCode??e.httpStatusCode??'');
+ return code==='404'&&['object not found','not_found'].includes(String(e.error??e.code??'').toLowerCase())&&['object not found','the resource was not found'].includes(String(e.message??'').toLowerCase());
+}
+function alreadyExists(status,e){
+ if(![400,409].includes(status)||!e||typeof e!=='object')return false;
+ if(e.code==='ResourceAlreadyExists')return true;
+ return String(e.statusCode??e.httpStatusCode??'')==='409'&&['the resource already exists','asset already exists','resource already exists'].includes(String(e.message??'').toLowerCase());
+}
+
 function parseVerifiedClaims(token,owner){
  const pieces=token.split('.');if(pieces.length!==3||pieces[1].length>32768)fail();
  const p=pieces[1].replace(/-/g,'+').replace(/_/g,'/');const raw=atob(p+'='.repeat((4-p.length%4)%4));
@@ -83,8 +98,7 @@ export function createGalleryHandler({enabled=false,baseUrl,publishableKey,servi
    await verifyBucket();
    const path=objectPath(key,ctx.owner);
    const response=await fetcher(base+'/storage/v1/object/'+BUCKET+'/'+path,{method:'POST',headers:{...authHeaders,'Content-Type':mime,'x-upsert':'false'},body:bytes,redirect:'error',signal:AbortSignal.timeout(30000)});
-   if(!response.ok&&response.status!==409)fail();
-   await response.body?.cancel().catch(()=>{});
+   if(!response.ok){const error=await storageError(response);if(!alreadyExists(response.status,error))fail();}else await response.body?.cancel().catch(()=>{});
    const proof=await read({key,maxBytes:bytes.length});
    if(proof.mime!==mime||proof.bytes.length!==bytes.length||await digest(proof.bytes)!==sha)fail();
    return {key,sha,bytes:bytes.length,mime,private:true};
@@ -94,7 +108,10 @@ export function createGalleryHandler({enabled=false,baseUrl,publishableKey,servi
    const result=await fetcher(base+'/storage/v1/object/'+BUCKET,{method:'DELETE',headers:{...authHeaders,'Content-Type':'application/json'},body:JSON.stringify({prefixes:[key]}),redirect:'error',signal:AbortSignal.timeout(30000)});
    if(!result.ok)fail();await result.body?.cancel().catch(()=>{});
    const check=await fetcher(base+'/storage/v1/object/authenticated/'+BUCKET+'/'+path,{headers:authHeaders,redirect:'error',signal:AbortSignal.timeout(10000)});
-   await check.body?.cancel().catch(()=>{});return {key,absent:check.status===404};
+   if(check.ok){await check.body?.cancel().catch(()=>{});return {key,absent:false};}
+   const absent=missingObject(check.status,await storageError(check));
+   if(absent)await verifyBucket();
+   return {key,absent};
   }
   return {read,putIfAbsent,removeAndConfirmAbsent};
  }

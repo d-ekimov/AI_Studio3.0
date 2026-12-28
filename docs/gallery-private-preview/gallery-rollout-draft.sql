@@ -55,7 +55,7 @@ BEGIN
  IF p_user IS NULL OR p_task IS NULL OR p_task !~ '^[0-9a-f]{32}$' OR p_index IS NULL OR p_index NOT BETWEEN 0 AND 7 OR p_sha IS NULL OR p_sha !~ '^[0-9a-f]{64}$' OR p_bytes IS NULL OR p_bytes<12 THEN RAISE EXCEPTION 'Invalid asset metadata' USING ERRCODE='22023';END IF;
  CASE p_kind
  WHEN 'image' THEN lim:=10485760;ext:=CASE p_mime WHEN 'image/png' THEN 'png' WHEN 'image/jpeg' THEN 'jpg' WHEN 'image/webp' THEN 'webp' END;
- WHEN 'video' THEN lim:=67108864;ext:=CASE p_mime WHEN 'video/mp4' THEN 'mp4' END;
+ WHEN 'video' THEN lim:=48000000;ext:=CASE p_mime WHEN 'video/mp4' THEN 'mp4' END;
  WHEN 'audio' THEN lim:=20971520;ext:=CASE p_mime WHEN 'audio/mpeg' THEN 'mp3' END;
  ELSE RAISE EXCEPTION 'Invalid asset kind' USING ERRCODE='22023';END CASE;
  IF ext IS NULL OR p_bytes>lim THEN RAISE EXCEPTION 'Invalid asset size or type' USING ERRCODE='22023';END IF;
@@ -134,12 +134,12 @@ REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ravdic_media_gallery_private FROM PUBLIC,a
 
 -- Do not grant clients direct bucket access or signed URL capability. Existing buckets unaffected.
 INSERT INTO storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
-VALUES('ai-studio-private-gallery','ai-studio-private-gallery',false,67108864,ARRAY['image/png','image/jpeg','image/webp','video/mp4','audio/mpeg']::text[]);
+VALUES('ai-studio-private-gallery','ai-studio-private-gallery',false,48000000,ARRAY['image/png','image/jpeg','image/webp','video/mp4','audio/mpeg']::text[]);
 CREATE POLICY ai_studio_gallery_deny_direct_objects ON storage.objects AS RESTRICTIVE FOR ALL TO anon,authenticated
 USING(bucket_id<>'ai-studio-private-gallery') WITH CHECK(bucket_id<>'ai-studio-private-gallery');
 CREATE POLICY ai_studio_gallery_deny_direct_bucket ON storage.buckets AS RESTRICTIVE FOR ALL TO anon,authenticated
 USING(id<>'ai-studio-private-gallery') WITH CHECK(id<>'ai-studio-private-gallery');
-CREATE TABLE ravdic_media_gallery_private.control(singleton boolean PRIMARY KEY CHECK(singleton),mode text NOT NULL CHECK(mode IN('disabled','pilot','registered')));
+CREATE TABLE ravdic_media_gallery_private.control(singleton boolean PRIMARY KEY CHECK(singleton),mode text NOT NULL CHECK(mode IN('disabled','pilot','registered')),max_gallery_bytes bigint NOT NULL DEFAULT 800000000 CHECK(max_gallery_bytes BETWEEN 1 AND 900000000));
 INSERT INTO ravdic_media_gallery_private.control VALUES(true,'disabled');
 CREATE TABLE ravdic_media_gallery_private.pilot_accounts(user_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE);
 ALTER TABLE ravdic_media_gallery_private.control ENABLE ROW LEVEL SECURITY;
@@ -180,8 +180,17 @@ AS $f$
    AND (NOT EXISTS(SELECT 1 FROM auth.mfa_factors f WHERE f.user_id=u.id AND f.status::text='verified') OR (p_aal='aal2' AND s.aal::text='aal2'))) IS TRUE
 $f$;
 CREATE FUNCTION ravdic_media_gallery_private.worker_begin(p_user uuid,p_session uuid,p_aal text,p_task text,p_index int,p_claim uuid) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=''
-AS $f$ BEGIN IF ravdic_media_gallery_private.worker_session(p_user,p_session,p_aal) IS DISTINCT FROM true THEN RAISE EXCEPTION 'Gallery unavailable' USING ERRCODE='42501'; END IF;
- RETURN ravdic_media_gallery_private.begin_import(p_user,p_task,p_index,p_claim);
+AS $f$ DECLARE cap bigint; mode_now text; used numeric; out jsonb; BEGIN
+ -- One locked control row serializes NEW reservations. Reconciliation can only reduce the reserved upper bound.
+ SELECT max_gallery_bytes,mode INTO cap,mode_now FROM ravdic_media_gallery_private.control WHERE singleton FOR UPDATE;
+ IF mode_now IS NULL OR mode_now='disabled' OR ravdic_media_gallery_private.worker_session(p_user,p_session,p_aal) IS DISTINCT FROM true THEN RAISE EXCEPTION 'Gallery unavailable' USING ERRCODE='42501'; END IF;
+ out:=ravdic_media_gallery_private.begin_import(p_user,p_task,p_index,p_claim);
+ IF out->>'claimed'='true' THEN
+  SELECT coalesce(sum(CASE WHEN import_inflight THEN CASE kind WHEN 'image' THEN 10485760 WHEN 'video' THEN 48000000 WHEN 'audio' THEN 20971520 END ELSE coalesce(object_bytes,0) END),0)
+  INTO used FROM ravdic_media_gallery_private.assets;
+  IF used>cap THEN RAISE EXCEPTION 'Gallery storage budget reached' USING ERRCODE='22023'; END IF;
+ END IF;
+ RETURN out;
 END $f$;
 CREATE FUNCTION ravdic_media_gallery_private.worker_read(p_user uuid,p_session uuid,p_aal text,p_task text,p_index int) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=''
 AS $f$ BEGIN IF ravdic_media_gallery_private.worker_session(p_user,p_session,p_aal) IS DISTINCT FROM true THEN RAISE EXCEPTION 'Gallery unavailable' USING ERRCODE='42501'; END IF;

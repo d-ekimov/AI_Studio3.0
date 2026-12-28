@@ -35,7 +35,7 @@ async function setup(options={}){
   if(path==='/storage/v1/bucket/'+bucket){assert.equal(h.get('apikey'),srv);return json({id:bucket,public:!!options.publicBucket});}
   if(path==='/storage/v1/object/'+bucket+'/'+key){assert.equal(h.get('apikey'),srv);assert.equal(h.get('x-upsert'),'false');assert.deepEqual(init.body,png);stored=true;return json({Key:key});}
   if(path==='/storage/v1/object/'+bucket&&init.method==='DELETE'){assert.deepEqual(args,{prefixes:[key]});stored=false;return json([{}]);}
-  if(path==='/storage/v1/object/authenticated/'+bucket+'/'+key){assert.equal(h.get('apikey'),srv);if(options.deleted404&&!stored)return json({},404);if(options.deleted500&&!stored)return json({},500);return image();}
+  if(path==='/storage/v1/object/authenticated/'+bucket+'/'+key){assert.equal(h.get('apikey'),srv);if(options.deleted404&&!stored)return json({code:'NoSuchKey',message:'The specified key does not exist'},404);if(options.deletedLegacy404&&!stored)return json({statusCode:'404',error:'Object not found',message:'Object not found'},400);if(options.deletedBucket404&&!stored)return json({code:'NoSuchBucket',message:'Bucket missing'},404);if(options.deleted500&&!stored)return json({},500);return image();}
   throw Error('unexpected path '+path);
  };
  const sourceFetch=async (u,init)=>{sources.push(u);assert.equal(u,source);assert.equal(init.method,'GET');const h=new Headers(init.headers);assert.equal(h.get('authorization'),null);assert.equal(h.get('apikey'),null);return image();};
@@ -71,4 +71,6 @@ test('deletion explicit consent, 404 absence required before native tombstone',a
  const x=await setup({deleted404:true});assert.equal((await x.handler(req({action:'remove',taskId:task,index:0,confirmed:false}))).status,400);assert.ok(!x.calls.some(c=>c.path.includes('worker')));
  const r=await x.handler(req({action:'remove',taskId:task,index:0,confirmed:true}));assert.equal(r.status,200);assert.equal((await r.json()).state,'deleted');assert.ok(x.calls.some(c=>c.path.includes('complete_delete')));
  const y=await setup({deleted500:true});assert.equal((await y.handler(req({action:'remove',taskId:task,index:0,confirmed:true}))).status,409);assert.ok(!y.calls.some(c=>c.path.includes('complete_delete')));
+ const legacy=await setup({deletedLegacy404:true});assert.equal((await legacy.handler(req({action:'remove',taskId:task,index:0,confirmed:true}))).status,200);
+ const wrongBucket=await setup({deletedBucket404:true});assert.equal((await wrongBucket.handler(req({action:'remove',taskId:task,index:0,confirmed:true}))).status,409);assert.ok(!wrongBucket.calls.some(c=>c.path.includes('complete_delete')));
 });

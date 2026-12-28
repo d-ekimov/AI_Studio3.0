@@ -66,3 +66,21 @@ SELECT pg_temp.ck(public.ai_gallery_worker_complete_delete_v1('10000000-0000-400
 RESET ROLE;
 SELECT pg_temp.ck((SELECT state='deleted' FROM ravdic_media_gallery_private.assets WHERE user_id='10000000-0000-4000-8000-000000000001' AND task_id=repeat('1',32) AND result_index=0),'deletion tombstone preserved');
 DELETE FROM storage.objects WHERE bucket_id='ai-studio-private-gallery' AND name='worker-fixture-object';
+
+-- In a disposable scratch only, exercise conservative byte reservation and unknown outcome retention.
+UPDATE ravdic_media_gallery_private.control SET mode='pilot',max_gallery_bytes=10485760;
+INSERT INTO ravdic_media_gallery_private.pilot_accounts VALUES('10000000-0000-4000-8000-000000000001');
+SET ROLE service_role;
+DO $f$ BEGIN BEGIN PERFORM public.ai_gallery_worker_begin_v1('10000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001','aal1',repeat('1',32),2,'40000000-0000-4000-8000-000000000003'); RAISE EXCEPTION 'quota ignored'; EXCEPTION WHEN invalid_parameter_value THEN IF SQLERRM<>'Gallery storage budget reached' THEN RAISE;END IF;END; RAISE NOTICE 'PASS: quota reserves upper bytes before source download';END $f$;
+RESET ROLE;
+SELECT pg_temp.ck(NOT EXISTS(SELECT 1 FROM ravdic_media_gallery_private.assets WHERE result_index=2),'quota denial rolls back new import claim');
+UPDATE ravdic_media_gallery_private.control SET max_gallery_bytes=10485860;
+SET ROLE service_role;
+SELECT pg_temp.ck(public.ai_gallery_worker_begin_v1('10000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001','aal1',repeat('1',32),2,'40000000-0000-4000-8000-000000000003')->>'claimed'='true','exact remaining storage budget admits one import');
+SELECT pg_temp.ck(public.ai_gallery_worker_fail_import_v1('10000000-0000-4000-8000-000000000001',repeat('1',32),2,'40000000-0000-4000-8000-000000000003',false)='review_required','unknown upload retains upper reservation');
+DO $f$ BEGIN BEGIN PERFORM public.ai_gallery_worker_begin_v1('10000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001','aal1',repeat('1',32),3,'40000000-0000-4000-8000-000000000004'); RAISE EXCEPTION 'unknown reservation recycled'; EXCEPTION WHEN invalid_parameter_value THEN IF SQLERRM<>'Gallery storage budget reached' THEN RAISE;END IF;END;RAISE NOTICE 'PASS: unknown bytes cannot be resold';END $f$;
+SELECT pg_temp.ck(public.ai_gallery_worker_fail_import_v1('10000000-0000-4000-8000-000000000001',repeat('1',32),2,'40000000-0000-4000-8000-000000000003',true)='no_object_verified','confirmed no object releases upper reservation');
+SELECT pg_temp.ck(public.ai_gallery_worker_begin_v1('10000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001','aal1',repeat('1',32),3,'40000000-0000-4000-8000-000000000004')->>'claimed'='true','released storage reserve permits next import');
+RESET ROLE;
+UPDATE ravdic_media_gallery_private.control SET mode='disabled',max_gallery_bytes=800000000;
+DELETE FROM ravdic_media_gallery_private.pilot_accounts;

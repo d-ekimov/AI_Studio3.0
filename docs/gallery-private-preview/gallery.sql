@@ -50,7 +50,7 @@ BEGIN
  IF p_user IS NULL OR p_task IS NULL OR p_task !~ '^[0-9a-f]{32}$' OR p_index IS NULL OR p_index NOT BETWEEN 0 AND 7 OR p_sha IS NULL OR p_sha !~ '^[0-9a-f]{64}$' OR p_bytes IS NULL OR p_bytes<12 THEN RAISE EXCEPTION 'Invalid asset metadata' USING ERRCODE='22023';END IF;
  CASE p_kind
  WHEN 'image' THEN lim:=10485760;ext:=CASE p_mime WHEN 'image/png' THEN 'png' WHEN 'image/jpeg' THEN 'jpg' WHEN 'image/webp' THEN 'webp' END;
- WHEN 'video' THEN lim:=67108864;ext:=CASE p_mime WHEN 'video/mp4' THEN 'mp4' END;
+ WHEN 'video' THEN lim:=48000000;ext:=CASE p_mime WHEN 'video/mp4' THEN 'mp4' END;
  WHEN 'audio' THEN lim:=20971520;ext:=CASE p_mime WHEN 'audio/mpeg' THEN 'mp3' END;
  ELSE RAISE EXCEPTION 'Invalid asset kind' USING ERRCODE='22023';END CASE;
  IF ext IS NULL OR p_bytes>lim THEN RAISE EXCEPTION 'Invalid asset size or type' USING ERRCODE='22023';END IF;

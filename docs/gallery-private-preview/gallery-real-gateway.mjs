@@ -28,7 +28,8 @@ const calls=[],sources=[];
 async function transport(u,init){
  const url=new URL(u);assert.equal(url.origin,BASE);let dest;
  for(const [prefix,host] of [['/auth/v1',AUTH],['/rest/v1',REST],['/storage/v1',STORAGE]])if(url.pathname.startsWith(prefix+'/')){dest=host+url.pathname.slice(prefix.length)+url.search;break;}
- assert.ok(dest,'local route only');calls.push({path:url.pathname,method:init?.method||'GET'});return fetch(dest,init);
+ assert.ok(dest,'local route only');calls.push({path:url.pathname,method:init?.method||'GET'});const response=await fetch(dest,init);
+ if(url.pathname.startsWith('/storage/v1/object/authenticated/')&&[400,404].includes(response.status)){let e={};try{e=await response.clone().json();}catch{}console.log('Synthetic Storage absence HTTP='+response.status+' code='+String(e.code??'')+' statusCode='+String(e.statusCode??'')+' error='+String(e.error??'')+' message='+String(e.message??'').slice(0,120));}return response;
 }
 async function source(u,init){const url=new URL(u);assert.ok([sourceA,sourceB].includes(url.href));assert.equal(init.method,'GET');const h=new Headers(init.headers);assert.equal(h.get('authorization'),null);assert.equal(h.get('apikey'),null);sources.push(url.href);return new Response(bytes,{status:200,headers:{'content-type':'image/png','content-length':String(bytes.length)}});}
 const handler=createGalleryHandler({enabled:true,baseUrl:BASE,publishableKey:publishable,serviceRoleKey:service,fetcher:transport,sourceFetch:source});
