@@ -1,4 +1,4 @@
-import {createOwnWalletReadPreview} from './docs/web-interop-preview/wallet-read-preview.mjs';
+import {createOwnWalletReadPreview,validSnapshot} from './docs/web-interop-preview/wallet-read-preview.mjs';
 import {createProfileReadPreview} from './docs/web-interop-preview/profile-read-preview.mjs';
 import {createWebCloudGalleryPreview} from './cloud-gallery-preview.mjs';
 import {createCloudReadPreview} from './docs/web-interop-preview/cloud-read-preview.mjs';
@@ -10,26 +10,25 @@ import {mountAccountCloudPreview} from './account-cloud-preview-ui.mjs';
 // Owner-pilot is a compile-time preview, not enabled by query string/local storage.
 const WEB_OWNER_READ_ONLY_PILOT=false;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export function createOwnerWebPilotGate(client,{enabled=false,walletFactory=createOwnWalletReadPreview}={}){
+export function createOwnerWebPilotGate(client,{enabled=false}={}){
  let epoch=0,active=null;
- const wallet=walletFactory(client,{enabled});
- function invalidate(){epoch++;active=null;wallet.invalidate();}
- async function bind(){
-  try{const s=await client.auth.getSession(),session=s?.data?.session,token=session?.access_token;
-   if(s?.error||!UUID.test(session?.user?.id||'')||typeof token!=='string'||!token)return null;
-   const u=await client.auth.getUser(),m=await client.auth.mfa.getAuthenticatorAssuranceLevel(),id=u?.data?.user?.id;
-   if(u?.error||m?.error||!UUID.test(id||'')||session.user.id!==id||!['aal1','aal2'].includes(m?.data?.currentLevel)||(m.data.nextLevel==='aal2'&&m.data.currentLevel!=='aal2'))return null;
-   return {id,token,epoch};
-  }catch{return null;}
- }
- async function current(a){if(!a||a.epoch!==epoch)return false;const n=await bind();return a.epoch===epoch&&n?.id===a.id&&n?.token===a.token;}
- async function authorize(){
+ function invalidate(){epoch++;active=null;}
+ async function session(){try{const r=await client.auth.getSession(),s=r?.data?.session;if(r?.error)return {state:'unavailable'};if(!s)return {state:'no_session'};const id=s.user?.id,token=s.access_token;if(!UUID.test(id||'')||typeof token!=='string'||!token)return {state:'denied'};return {state:'ok',id,token,epoch};}catch{return {state:'unavailable'};}}
+ async function current(a){if(!a||a.epoch!==epoch)return false;const n=await session();return a.epoch===epoch&&n.state==='ok'&&n.id===a.id&&n.token===a.token;}
+ async function authorize(stage=()=>{}){
   if(enabled!==true)return {state:'not_enabled'};
-  invalidate();const mark=epoch,a=await bind();if(!a||mark!==epoch)return {state:'denied'};
-  try{if(!(await current(a)))return {state:'account_changed'};
-   const result=await wallet.snapshot('RUB');if(!(await current(a)))return {state:'account_changed'};
-   // Wallet snapshot is an existing server-side owner-pilot gate; no email/client role guesses.
-   if(result.state!=='ok'||result.readOnly!==true||!['ready','not_created','reconciliation_required'].includes(result.data?.state)||result.data.commercialEnabled!==false)return {state:'denied'};
+  invalidate();const mark=epoch;stage('session');const a=await session();if(a.state!=='ok')return {state:a.state};if(mark!==epoch)return {state:'account_changed'};
+  try{
+   stage('identity');const u=await client.auth.getUser(a.token);if(u?.error||u?.data?.user?.id!==a.id)return {state:'denied'};
+   stage('mfa');const m=await client.auth.mfa.getAuthenticatorAssuranceLevel(a.token);if(m?.error||!['aal1','aal2'].includes(m?.data?.currentLevel))return {state:'unavailable'};
+   if(m.data.nextLevel==='aal2'&&m.data.currentLevel!=='aal2')return {state:'mfa_required'};
+   stage('session');if(!(await current(a)))return {state:'account_changed'};
+   // One authoritative server RPC: it binds the verified account, active session, MFA and pilot allowlist.
+   // No repeated remote getUser/MFA loops, no client-side email/role guesses.
+   stage('wallet');const result=await client.rpc('ravdic_wallet_snapshot_v1',{p_expected:a.id,p_currency:'RUB'});
+   stage('session');if(!(await current(a)))return {state:'account_changed'};
+   if(result?.error)return {state:result.error.code==='42501'?'denied':'unavailable'};
+   if(!validSnapshot(result?.data,'RUB'))return {state:'invalid_response'};
    active=a;return {state:'ok'};
   }catch{return {state:'unavailable'};}
  }
@@ -44,13 +43,18 @@ export function mountOwnerWebPilot(root,client,{enabled=false,mode='studio',docu
  function clear(){epoch++;busy=false;gate.invalidate();for(const c of controllers)c?.close();controllers=[];panel.replaceChildren();panel.hidden=true;open.disabled=false;status.textContent='Данные очищены. Подтвердите доступ заново.';}
  async function start(){
   if(busy||closed)return;clear();const mark=epoch;busy=true;open.disabled=true;status.textContent='Проверяем доступ на сервере…';
-  let timer;try{const r=await Promise.race([ (async()=>{const a=await gate.authorize();if(a.state!=='ok')return a;return {state:(await gate.authorized())?'ok':'denied'};})(),new Promise(resolve=>{timer=setTimeout(()=>resolve({state:'timeout'}),timeoutMs);})]);if(closed||mark!==epoch)return;
-   if(r.state==='timeout'){gate.invalidate();status.textContent='Сервер не ответил. Повторите проверку доступа.';return;}
+  const steps={session:'сеанса',identity:'аккаунта',mfa:'двухэтапной защиты',wallet:'доступа к кошельку'};let last='сеанса',finished=false,timer;const progress=x=>{if(!finished&&mark===epoch&&steps[x]){last=steps[x];status.textContent='Проверка '+last+'…';}};
+  try{const r=await Promise.race([ (async()=>{const a=await gate.authorize(progress);if(a.state!=='ok')return a;return {state:(await gate.authorized())?'ok':'denied'};})(),new Promise(resolve=>{timer=setTimeout(()=>resolve({state:'timeout'}),timeoutMs);})]);finished=true;if(closed||mark!==epoch)return;
+   if(r.state==='timeout'){gate.invalidate();status.textContent='Сервер не ответил при проверке '+last+'. Повторите проверку доступа.';return;}
+   if(r.state==='no_session'){status.textContent='Вход не найден. Войдите в Google-аккаунт и вернитесь сюда.';return;}
+   if(r.state==='mfa_required'){status.textContent='Подтвердите двухэтапную защиту на обычном сайте и вернитесь сюда.';return;}
+   if(r.state==='account_changed'){status.textContent='Аккаунт или сеанс изменился. Повторите проверку доступа.';return;}
+   if(r.state==='unavailable'||r.state==='invalid_response'){status.textContent='Не удалось проверить '+last+'. Повторите проверку доступа.';return;}
    if(r.state!=='ok'){status.textContent='Закрытый доступ не подтверждён.';return;}
    // Every view rechecks user/session and its own server authorization when explicitly loaded.
    controllers=viewFactory(mode,panel,client,doc);panel.hidden=false;status.textContent='Доступ подтверждён. Выберите раздел для просмотра.';
   }catch{if(mark===epoch){for(const c of controllers)c?.close();controllers=[];panel.replaceChildren();panel.hidden=true;status.textContent='Не удалось подтвердить доступ.';}}
-  finally{clearTimeout(timer);if(mark===epoch){busy=false;open.disabled=false;}}
+  finally{finished=true;clearTimeout(timer);if(mark===epoch){busy=false;open.disabled=false;}}
  }
  open.addEventListener('click',start);root.hidden=false;panel.hidden=true;root.replaceChildren(heading,note,open,status,panel);
  if(typeof client.auth?.onAuthStateChange==='function')sub=client.auth.onAuthStateChange(clear)?.data?.subscription;
