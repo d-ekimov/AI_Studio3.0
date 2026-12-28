@@ -6,5 +6,5 @@ Deno.serve(createGalleryHandler({
   baseUrl: Deno.env.get('SUPABASE_URL'),
   publishableKey: Deno.env.get('SUPABASE_ANON_KEY') ?? Deno.env.get('SUPABASE_PUBLISHABLE_KEY'),
   serviceRoleKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'),
-  allowedOrigin: Deno.env.get('AI_STUDIO_GALLERY_ALLOWED_ORIGIN') ?? null,
+  allowedOrigin: 'https://d-ekimov.github.io',
 }));

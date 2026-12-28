@@ -68,7 +68,7 @@ export function createGalleryHandler({enabled=false,readOnly=false,baseUrl,publi
   const u=await jsonBounded(await fetcher(base+'/auth/v1/user',{method:'GET',headers:headers(token,publishableKey),redirect:'error',signal:AbortSignal.timeout(10000)}));
   if(typeof u.id!=='string'||!ID.test(u.id))fail();return parseVerifiedClaims(token,u.id);
  }
- function safeHeaders(origin){const h={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'};if(origin&&origin===allowedOrigin){h['Access-Control-Allow-Origin']=origin;h['Vary']='Origin';}return h;}
+ function safeHeaders(origin){const h={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'};if(origin&&origin===allowedOrigin){h['Access-Control-Allow-Origin']=origin;h['Access-Control-Expose-Headers']='content-encoding, content-length, content-type, cache-control, x-content-type-options';h['Vary']='Origin';}return h;}
  function reply(state,status,origin,value=null){return new Response(JSON.stringify(value??{state}),{status,headers:{...safeHeaders(origin),'Content-Type':'application/json; charset=utf-8'}});}
  function serviceRpc(name,args){return rpc(name,args,serviceRoleKey,serviceRoleKey);}
  function scopedStore(ctx){const {owner,session,aal}=ctx;const sessionArgs={p_user:owner,p_session:session,p_aal:aal};function identity(x){if(x.owner!==owner||!TASK.test(x.task||'')||!validIndex(x.index))fail();return {p_user:owner,p_task:x.task,p_index:x.index};}
