@@ -1,0 +1,14 @@
+name: Owner web bounded authenticated gate regression
+on:
+  push:
+    branches: ['work/047-owner-web-bound-single-rpc-20261228']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node --test tests/owner-preview-page.test.mjs docs/web-interop-preview/owner-web-pilot.test.mjs
