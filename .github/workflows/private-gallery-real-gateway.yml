@@ -1,0 +1,85 @@
+name: Genuine local private gallery gateway rehearsal
+on:
+  push:
+    branches: ['work/041-private-gallery-preview-20261228']
+permissions:
+  contents: read
+jobs:
+  real-auth-rest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17.5
+        env:
+          POSTGRES_PASSWORD: isolated-auth-db-only
+          POSTGRES_DB: ravdic_gallery_real_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_gallery_real_fixture"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Genuine local GoTrue, PostgREST and Storage; no cloud accounts
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'docker rm -f ravdic-gallery-storage ravdic-gallery-rest ravdic-gallery-auth >/dev/null 2>&1 || true' EXIT
+          secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$secret"
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_gallery_real_fixture -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA IF NOT EXISTS auth; CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; ALTER ROLE postgres IN DATABASE ravdic_gallery_real_fixture SET search_path TO auth,public;'
+          docker run -d --network host --name ravdic-gallery-auth \
+            -e GOTRUE_API_HOST=127.0.0.1 -e GOTRUE_API_PORT=9999 -e API_EXTERNAL_URL=http://127.0.0.1:9999 \
+            -e GOTRUE_DB_DRIVER=postgres -e DB_NAMESPACE=auth \
+            -e GOTRUE_DB_DATABASE_URL=postgres://postgres:isolated-auth-db-only@127.0.0.1:5432/ravdic_gallery_real_fixture?sslmode=disable \
+            -e GOTRUE_SITE_URL=http://127.0.0.1:3000 -e GOTRUE_JWT_SECRET="$secret" -e GOTRUE_JWT_EXP=3600 \
+            -e GOTRUE_JWT_ADMIN_ROLES=service_role -e GOTRUE_JWT_AUD=authenticated -e GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated \
+            -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true -e GOTRUE_DISABLE_SIGNUP=false -e GOTRUE_MAILER_AUTOCONFIRM=true \
+            -e GOTRUE_MFA_TOTP_ENROLL_ENABLED=true -e GOTRUE_MFA_TOTP_VERIFY_ENABLED=true -e GOTRUE_LOG_LEVEL=error \
+            supabase/gotrue:v2.197.0 >/dev/null
+          ready=0
+          for i in {1..90}; do if curl -fsS http://127.0.0.1:9999/health >/dev/null 2>&1; then ready=1; break; fi; sleep 1; done
+          [[ "$ready" == 1 ]] || { echo 'Fixture GoTrue not ready'; exit 1; }
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_gallery_real_fixture -v ON_ERROR_STOP=1 < docs/gallery-private-preview/gallery-real-auth-fixture.sql
+          docker run -d --network host --name ravdic-gallery-rest \
+            -e PGRST_DB_URI=postgres://authenticator:fixture-authenticator-only@127.0.0.1:5432/ravdic_gallery_real_fixture?sslmode=disable \
+            -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=anon -e PGRST_JWT_SECRET="$secret" -e PGRST_JWT_AUD=authenticated \
+            -e PGRST_SERVER_HOST=127.0.0.1 -e PGRST_SERVER_PORT=3000 postgrest/postgrest:v14.18 >/dev/null
+          ready=0
+          for i in {1..60}; do if curl -fsS http://127.0.0.1:3000/ >/dev/null 2>&1; then ready=1; break; fi; sleep 1; done
+          [[ "$ready" == 1 ]] || { echo 'Fixture PostgREST not ready'; exit 1; }
+          # Separate local private storage transport; synthetic service credentials only.
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_gallery_real_fixture -v ON_ERROR_STOP=1 -c 'CREATE ROLE supabase_storage_admin NOLOGIN; CREATE SCHEMA IF NOT EXISTS storage AUTHORIZATION postgres;'
+          make_token() {
+            FIXTURE_JWT_SECRET="$secret" FIXTURE_JWT_ROLE="$1" node -e 'const c=require("node:crypto");const enc=x=>Buffer.from(JSON.stringify(x)).toString("base64url");const h=enc({alg:"HS256",typ:"JWT"}),p=enc({role:process.env.FIXTURE_JWT_ROLE,aud:"authenticated",exp:Math.floor(Date.now()/1000)+900});process.stdout.write(h+"."+p+"."+c.createHmac("sha256",process.env.FIXTURE_JWT_SECRET).update(h+"."+p).digest("base64url"));'
+          }
+          anon_token="$(make_token anon)"
+          storage_service="$(make_token service_role)"
+          echo "::add-mask::$anon_token"
+          echo "::add-mask::$storage_service"
+          docker run -d --network host --name ravdic-gallery-storage \
+            -e SERVER_HOST=127.0.0.1 -e SERVER_PORT=5000 -e AUTH_JWT_SECRET="$secret" \
+            -e ANON_KEY="$anon_token" -e SERVICE_KEY="$storage_service" \
+            -e DATABASE_URL=postgres://postgres:isolated-auth-db-only@127.0.0.1:5432/ravdic_gallery_real_fixture?sslmode=disable \
+            -e DB_INSTALL_ROLES=false -e DB_REJECT_SUPER_USER_ROLE=false -e DB_SEARCH_PATH=storage,public,auth \
+            -e POSTGREST_URL=http://127.0.0.1:3000 -e STORAGE_PUBLIC_URL=http://127.0.0.1:5000 \
+            -e FILE_SIZE_LIMIT=10485760 -e STORAGE_BACKEND=file -e FILE_STORAGE_BACKEND_PATH=/tmp/ravdic-gallery-storage \
+            -e TENANT_ID=fixture -e REGION=local -e GLOBAL_S3_BUCKET=fixture -e IS_MULTITENANT=false \
+            supabase/storage-api:v1.112.8 >/dev/null
+          ready=0
+          for i in {1..90}; do if curl -fsS http://127.0.0.1:5000/status >/dev/null 2>&1; then ready=1; break; fi; sleep 1; done
+          [[ "$ready" == 1 ]] || { echo 'Fixture Storage not ready'; exit 1; }
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_gallery_real_fixture -v ON_ERROR_STOP=1 -c 'GRANT USAGE ON SCHEMA storage TO anon,authenticated,service_role; GRANT SELECT,INSERT,UPDATE,DELETE ON storage.buckets,storage.objects TO authenticated,service_role; ALTER TABLE storage.buckets ENABLE ROW LEVEL SECURITY; ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;'
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_gallery_real_fixture -v ON_ERROR_STOP=1 < docs/gallery-private-preview/gallery-rollout-draft.sql
+          [[ "$(docker exec -i "$POSTGRES_CONTAINER" psql -X -qAt -U postgres -d ravdic_gallery_real_fixture -v ON_ERROR_STOP=1 -c "select (to_regnamespace('ravdic_media_gallery_private') is null)::text")" == true ]]
+          sed '$s/^ROLLBACK;$/COMMIT;/' docs/gallery-private-preview/gallery-rollout-draft.sql | docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_gallery_real_fixture -v ON_ERROR_STOP=1
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U postgres -d ravdic_gallery_real_fixture -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
+          sleep 2
+          FIXTURE_STORAGE_SERVICE="$storage_service" FIXTURE_ANON="$anon_token" node docs/gallery-private-preview/gallery-real-gateway.mjs
