@@ -27,4 +27,7 @@ jobs:
       - name: Native read-only RLS and exact legacy envelope, fixture only
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d ravdic_lossless_bridge_fixture < docs/web-interop-preview/legacy-chat-envelope-v2-fixture.sql
+        run: |
+          set -euo pipefail
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d ravdic_lossless_bridge_fixture < docs/web-interop-preview/legacy-chat-envelope-v2-fixture.sql
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d ravdic_lossless_bridge_fixture < docs/web-interop-preview/legacy-chat-bridge-ticket-v2-fixture.sql
