@@ -5,7 +5,7 @@ SET LOCAL lock_timeout='5s';
 SET LOCAL statement_timeout='30s';
 DO $pre$ BEGIN
  IF to_regnamespace('ravdic_media_gallery_private') IS NOT NULL OR EXISTS(SELECT 1 FROM storage.buckets WHERE id='ai-studio-private-gallery')
- OR to_regprocedure('public.ai_gallery_authorize_v1(uuid)') IS NOT NULL OR to_regprocedure('public.ai_gallery_list_v1(uuid)') IS NOT NULL THEN RAISE EXCEPTION 'Gallery rollout drift'; END IF;
+ OR to_regprocedure('public.ai_gallery_authorize_v1(uuid)') IS NOT NULL OR to_regprocedure('public.ai_gallery_list_v1(uuid,integer,timestamptz,text,integer)') IS NOT NULL THEN RAISE EXCEPTION 'Gallery rollout drift'; END IF;
  IF (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.media_generation_tasks'::regclass AND contype='p') IS DISTINCT FROM 'PRIMARY KEY (user_id, id)' THEN RAISE EXCEPTION 'Media task identity drift'; END IF;
  IF to_regprocedure('ravdic_mobile_session_gate_private.current_account(uuid)') IS NULL OR to_regclass('auth.sessions') IS NULL OR to_regclass('auth.users') IS NULL OR to_regclass('auth.mfa_factors') IS NULL THEN RAISE EXCEPTION 'Current session dependencies unavailable'; END IF;
  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='storage.objects'::regclass) OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid='storage.buckets'::regclass) THEN RAISE EXCEPTION 'Storage RLS unavailable'; END IF;
@@ -149,14 +149,26 @@ CREATE FUNCTION ravdic_media_gallery_private.eligible(p_user uuid) RETURNS boole
 AS $f$ SELECT COALESCE((SELECT mode='registered' OR (mode='pilot' AND EXISTS(SELECT 1 FROM ravdic_media_gallery_private.pilot_accounts WHERE user_id=p_user)) FROM ravdic_media_gallery_private.control WHERE singleton),false) $f$;
 CREATE FUNCTION ravdic_media_gallery_private.authorize(p_expected uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=''
 AS $f$ SELECT ravdic_media_gallery_private.eligible(p_expected) AND ravdic_mobile_session_gate_private.current_account(p_expected) IS TRUE $f$;
-CREATE FUNCTION ravdic_media_gallery_private.list_for_current(p_expected uuid) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=''
-AS $f$ BEGIN IF ravdic_media_gallery_private.authorize(p_expected) IS DISTINCT FROM true THEN RAISE EXCEPTION 'Gallery unavailable' USING ERRCODE='42501'; END IF;
- RETURN ravdic_media_gallery_private.list_ready(p_expected);
+CREATE FUNCTION ravdic_media_gallery_private.list_for_current(p_expected uuid,p_limit integer,p_before_time timestamptz DEFAULT NULL,p_before_task text DEFAULT NULL,p_before_index integer DEFAULT NULL) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=''
+AS $f$ DECLARE out jsonb; BEGIN
+ IF ravdic_media_gallery_private.authorize(p_expected) IS DISTINCT FROM true THEN RAISE EXCEPTION 'Gallery unavailable' USING ERRCODE='42501'; END IF;
+ IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 50 OR ((p_before_time IS NULL)<>(p_before_task IS NULL)) OR ((p_before_time IS NULL)<>(p_before_index IS NULL))
+ OR (p_before_time IS NOT NULL AND (NOT isfinite(p_before_time) OR p_before_task !~ '^[0-9a-f]{32}$' OR p_before_index NOT BETWEEN 0 AND 7)) THEN RAISE EXCEPTION 'Invalid gallery page' USING ERRCODE='22023'; END IF;
+ IF p_before_time IS NOT NULL AND NOT EXISTS(SELECT 1 FROM ravdic_media_gallery_private.assets a JOIN public.media_generation_tasks j ON (j.user_id,j.id)=(a.user_id,a.task_id) WHERE a.user_id=p_expected AND a.task_id=p_before_task AND a.result_index=p_before_index AND a.created_at=p_before_time AND a.state='ready' AND NOT j.archived) THEN RAISE EXCEPTION 'Invalid gallery cursor' USING ERRCODE='22023'; END IF;
+ WITH page AS MATERIALIZED (
+ SELECT a.task_id,a.result_index,a.kind,a.object_bytes,a.object_mime,a.created_at,j.model_id,j.mode,j.reported_cost
+ FROM ravdic_media_gallery_private.assets a JOIN public.media_generation_tasks j ON (j.user_id,j.id)=(a.user_id,a.task_id)
+ WHERE a.user_id=p_expected AND a.state='ready' AND NOT j.archived AND (p_before_time IS NULL OR (a.created_at,a.task_id,a.result_index)<(p_before_time,p_before_task,p_before_index))
+ ORDER BY a.created_at DESC,a.task_id DESC,a.result_index DESC LIMIT p_limit+1
+ ), head AS (SELECT * FROM page ORDER BY created_at DESC,task_id DESC,result_index DESC LIMIT p_limit)
+ SELECT jsonb_build_object('rows',coalesce((SELECT jsonb_agg(jsonb_build_object('taskId',task_id,'index',result_index,'kind',kind,'bytes',object_bytes,'mime',object_mime,'createdAt',created_at,'model',model_id,'mode',mode,'reportedProviderCost',CASE WHEN reported_cost ~ '^[0-9]{1,12}(\.[0-9]{1,12})?$' THEN reported_cost ELSE NULL END,'userChargeMinor',NULL) ORDER BY created_at DESC,task_id DESC,result_index DESC) FROM head),'[]'::jsonb),
+ 'next',CASE WHEN (SELECT count(*) FROM page)>p_limit THEN (SELECT jsonb_build_object('createdAt',created_at,'taskId',task_id,'index',result_index) FROM head ORDER BY created_at,task_id,result_index LIMIT 1) ELSE NULL END) INTO out;
+ RETURN out;
 END $f$;
 CREATE FUNCTION public.ai_gallery_authorize_v1(p_expected uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path=''
 AS $f$ SELECT ravdic_media_gallery_private.authorize(p_expected) $f$;
-CREATE FUNCTION public.ai_gallery_list_v1(p_expected uuid) RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path=''
-AS $f$ SELECT ravdic_media_gallery_private.list_for_current(p_expected) $f$;
+CREATE FUNCTION public.ai_gallery_list_v1(p_expected uuid,p_limit integer DEFAULT 40,p_before_time timestamptz DEFAULT NULL,p_before_task text DEFAULT NULL,p_before_index integer DEFAULT NULL) RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path=''
+AS $f$ SELECT ravdic_media_gallery_private.list_for_current(p_expected,p_limit,p_before_time,p_before_task,p_before_index) $f$;
 -- Trusted server only: session ID and AAL come from a verified bearer JWT, not request body.
 CREATE FUNCTION ravdic_media_gallery_private.worker_session(p_user uuid,p_session uuid,p_aal text) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=''
 AS $f$
@@ -200,11 +212,11 @@ AS $f$ SELECT ravdic_media_gallery_private.worker_fail_import(p_user,p_task,p_in
 CREATE FUNCTION public.ai_gallery_worker_complete_delete_v1(p_user uuid,p_task text,p_index int,p_key text,p_confirm_absent boolean) RETURNS boolean LANGUAGE sql SECURITY INVOKER SET search_path=''
 AS $f$ SELECT ravdic_media_gallery_private.worker_complete_delete(p_user,p_task,p_index,p_key,p_confirm_absent) $f$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA ravdic_media_gallery_private FROM PUBLIC,anon,authenticated,service_role;
-REVOKE ALL ON FUNCTION public.ai_gallery_authorize_v1(uuid),public.ai_gallery_list_v1(uuid),
+REVOKE ALL ON FUNCTION public.ai_gallery_authorize_v1(uuid),public.ai_gallery_list_v1(uuid,integer,timestamptz,text,integer),
 public.ai_gallery_worker_begin_v1(uuid,uuid,text,text,int,uuid),public.ai_gallery_worker_read_v1(uuid,uuid,text,text,int),public.ai_gallery_worker_remove_v1(uuid,uuid,text,text,int,boolean),
 public.ai_gallery_worker_complete_import_v1(uuid,text,int,uuid,text,text,text,bigint,text),public.ai_gallery_worker_fail_import_v1(uuid,text,int,uuid,boolean),public.ai_gallery_worker_complete_delete_v1(uuid,text,int,text,boolean) FROM PUBLIC,anon,authenticated,service_role;
 GRANT USAGE ON SCHEMA ravdic_media_gallery_private TO authenticated,service_role;
-GRANT EXECUTE ON FUNCTION ravdic_media_gallery_private.authorize(uuid),ravdic_media_gallery_private.list_for_current(uuid),public.ai_gallery_authorize_v1(uuid),public.ai_gallery_list_v1(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION ravdic_media_gallery_private.authorize(uuid),ravdic_media_gallery_private.list_for_current(uuid,integer,timestamptz,text,integer),public.ai_gallery_authorize_v1(uuid),public.ai_gallery_list_v1(uuid,integer,timestamptz,text,integer) TO authenticated;
 GRANT EXECUTE ON FUNCTION ravdic_media_gallery_private.worker_begin(uuid,uuid,text,text,int,uuid),ravdic_media_gallery_private.worker_read(uuid,uuid,text,text,int),ravdic_media_gallery_private.worker_remove(uuid,uuid,text,text,int,boolean),
 ravdic_media_gallery_private.worker_complete_import(uuid,text,int,uuid,text,text,text,bigint,text),ravdic_media_gallery_private.worker_fail_import(uuid,text,int,uuid,boolean),ravdic_media_gallery_private.worker_complete_delete(uuid,text,int,text,boolean),
 public.ai_gallery_worker_begin_v1(uuid,uuid,text,text,int,uuid),public.ai_gallery_worker_read_v1(uuid,uuid,text,text,int),public.ai_gallery_worker_remove_v1(uuid,uuid,text,text,int,boolean),

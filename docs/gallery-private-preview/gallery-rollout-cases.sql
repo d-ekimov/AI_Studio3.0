@@ -5,7 +5,7 @@ CREATE FUNCTION pg_temp.list_denied(p uuid) RETURNS boolean LANGUAGE plpgsql AS 
 CREATE FUNCTION pg_temp.begin_denied(p uuid,s uuid) RETURNS boolean LANGUAGE plpgsql AS $f$ BEGIN PERFORM public.ai_gallery_worker_begin_v1(p,s,'aal1',repeat('1',32),0,gen_random_uuid());RETURN false;EXCEPTION WHEN insufficient_privilege THEN RETURN true;END $f$;
 CREATE FUNCTION pg_temp.read_denied(p uuid,s uuid) RETURNS boolean LANGUAGE plpgsql AS $f$ BEGIN PERFORM public.ai_gallery_worker_read_v1(p,s,'aal1',repeat('1',32),0);RETURN false;EXCEPTION WHEN insufficient_privilege THEN RETURN true;END $f$;
 SELECT pg_temp.ck((SELECT mode='disabled' FROM ravdic_media_gallery_private.control) AND NOT EXISTS(SELECT 1 FROM ravdic_media_gallery_private.assets) AND (SELECT NOT public FROM storage.buckets WHERE id='ai-studio-private-gallery'),'default gate disabled, no asset or public bucket');
-SELECT pg_temp.ck(NOT has_function_privilege('authenticated','public.ai_gallery_worker_begin_v1(uuid,uuid,text,text,int,uuid)','EXECUTE') AND NOT has_function_privilege('anon','public.ai_gallery_list_v1(uuid)','EXECUTE') AND NOT has_function_privilege('service_role','ravdic_media_gallery_private.source(uuid,text,int)','EXECUTE') AND NOT has_table_privilege('service_role','ravdic_media_gallery_private.assets','SELECT,INSERT,UPDATE,DELETE'),'only exact service wrappers, no direct model URLs or raw control grants');
+SELECT pg_temp.ck(NOT has_function_privilege('authenticated','public.ai_gallery_worker_begin_v1(uuid,uuid,text,text,int,uuid)','EXECUTE') AND NOT has_function_privilege('anon','public.ai_gallery_list_v1(uuid,integer,timestamptz,text,integer)','EXECUTE') AND NOT has_function_privilege('service_role','ravdic_media_gallery_private.source(uuid,text,int)','EXECUTE') AND NOT has_table_privilege('service_role','ravdic_media_gallery_private.assets','SELECT,INSERT,UPDATE,DELETE'),'only exact service wrappers, no direct model URLs or raw control grants');
 SET ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',false);
 SELECT set_config('request.jwt.claims','{"role":"authenticated","aal":"aal1","session_id":"30000000-0000-4000-8000-000000000001"}',false);
@@ -39,10 +39,22 @@ SELECT pg_temp.ck(pg_temp.read_denied('10000000-0000-4000-8000-000000000001','30
 SELECT pg_temp.ck(public.ai_gallery_worker_complete_import_v1('10000000-0000-4000-8000-000000000001',repeat('1',32),0,'40000000-0000-4000-8000-000000000001',encode(sha256(convert_to('https://api.gen-api.ru/fixture-a.png','UTF8')),'hex'),'10000000-0000-4000-8000-000000000001/'||repeat('1',32)||'/0/'||repeat('a',64)||'.png',repeat('a',64),100,'image/png')='ready','already claimed completion reconciles after session revocation');
 RESET ROLE;
 INSERT INTO auth.sessions VALUES('30000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001',NULL,NULL,'aal1');
+SET ROLE service_role;
+SELECT pg_temp.ck(public.ai_gallery_worker_begin_v1('10000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001','aal1',repeat('1',32),1,'40000000-0000-4000-8000-000000000002')->>'claimed'='true','second stored asset claims independently');
+SELECT pg_temp.ck(public.ai_gallery_worker_complete_import_v1('10000000-0000-4000-8000-000000000001',repeat('1',32),1,'40000000-0000-4000-8000-000000000002',encode(sha256(convert_to('https://api.gen-api.ru/fixture-late.png','UTF8')),'hex'),'10000000-0000-4000-8000-000000000001/'||repeat('1',32)||'/1/'||repeat('b',64)||'.png',repeat('b',64),100,'image/png')='ready','second asset ready');
+RESET ROLE;
 SET ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000001',false);
 SELECT set_config('request.jwt.claims','{"role":"authenticated","aal":"aal1","session_id":"30000000-0000-4000-8000-000000000001"}',false);
-SELECT pg_temp.ck(jsonb_array_length(public.ai_gallery_list_v1('10000000-0000-4000-8000-000000000001'))=1 AND public.ai_gallery_list_v1('10000000-0000-4000-8000-000000000001')::text NOT LIKE '%objectKey%','owner list safe metadata only');
+SELECT pg_temp.ck(jsonb_array_length(public.ai_gallery_list_v1('10000000-0000-4000-8000-000000000001')->'rows')=2 AND public.ai_gallery_list_v1('10000000-0000-4000-8000-000000000001')::text NOT LIKE '%objectKey%','owner list safe metadata only');
+SELECT pg_temp.ck(public.ai_gallery_list_v1('10000000-0000-4000-8000-000000000001',2)->'next'='null'::jsonb,'full bounded page has no fabricated cursor');
+DO $f$ DECLARE a jsonb; b jsonb; n jsonb; BEGIN
+ a:=public.ai_gallery_list_v1('10000000-0000-4000-8000-000000000001',1);n:=a->'next';
+ b:=public.ai_gallery_list_v1('10000000-0000-4000-8000-000000000001',1,(n->>'createdAt')::timestamptz,n->>'taskId',(n->>'index')::int);
+ PERFORM pg_temp.ck(jsonb_array_length(a->'rows')=1 AND jsonb_array_length(b->'rows')=1 AND b->'next'='null'::jsonb AND a->'rows'->0->>'index'<>b->'rows'->0->>'index','own cursor pages are exact and nonoverlapping');
+END $f$;
+DO $f$ BEGIN BEGIN PERFORM public.ai_gallery_list_v1('10000000-0000-4000-8000-000000000001',51); RAISE EXCEPTION 'invalid giant page accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END; RAISE NOTICE 'PASS: page size bounded';END $f$;
+DO $f$ BEGIN BEGIN PERFORM public.ai_gallery_list_v1('10000000-0000-4000-8000-000000000001',1,now(),repeat('9',32),0); RAISE EXCEPTION 'foreign cursor accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END; RAISE NOTICE 'PASS: missing or foreign cursor rejected';END $f$;
 RESET ROLE;
 SET ROLE service_role;
 SELECT pg_temp.ck(public.ai_gallery_worker_remove_v1('10000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001','aal1',repeat('1',32),0,true)->>'state'='deleting','explicit completed authorization hides object before delete');
