@@ -1,7 +1,7 @@
 name: Private gallery isolated rehearsal
 on:
   push:
-    branches: ['work/041-private-gallery-preview-20261228']
+    branches: ['work/041-private-gallery-preview-20261228','work/041-web-combined-cloud-preview-20261228']
 permissions:
   contents: read
 jobs:
