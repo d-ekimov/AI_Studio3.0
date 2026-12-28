@@ -1,3 +1,4 @@
+import {createPanelReadTransport} from './owner-panel-read-transport.mjs';
 import {createOwnWalletReadPreview,validSnapshot} from './docs/web-interop-preview/wallet-read-preview.mjs';
 import {createProfileReadPreview} from './docs/web-interop-preview/profile-read-preview.mjs';
 import {createWebCloudGalleryPreview} from './cloud-gallery-preview.mjs';
@@ -9,6 +10,7 @@ import {mountWebTextCatalog} from './web-text-catalog-ui.mjs';
 import {mountAccountCloudPreview} from './account-cloud-preview-ui.mjs';
 // Owner-pilot is a compile-time preview, not enabled by query string/local storage.
 const WEB_OWNER_READ_ONLY_PILOT=false;
+const OWNER_PANEL_DIRECT_READ_PREVIEW=false;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Fixed single read-only RPC; bypass the SDK's additional session lock after verification.
 export async function fetchOwnerWalletRead(client,binding,{fetcher=globalThis.fetch,signal}={}){
@@ -77,12 +79,13 @@ export function mountOwnerWebPilot(root,client,{enabled=false,mode='studio',docu
  return {clear,close(){if(closed)return;clear();closed=true;sub?.unsubscribe();doc.removeEventListener?.('visibilitychange',visibility);root.hidden=true;}};
 }
 function defaultViews(mode,panel,client,doc){
+ const readTransport=OWNER_PANEL_DIRECT_READ_PREVIEW?createPanelReadTransport(client,{enabled:true}):undefined;
  const child=()=>{const e=doc.createElement('section');e.className='settings-card';panel.append(e);return e;};
- if(mode==='account')return [mountAccountCloudPreview(child(),{enabled:true,auth:client.auth,document:doc,profile:createProfileReadPreview(client,{enabled:true}),wallet:createOwnWalletReadPreview(client,{enabled:true})})];
+ if(mode==='account')return [mountAccountCloudPreview(child(),{enabled:true,auth:client.auth,document:doc,profile:createProfileReadPreview(client,{enabled:true,readTransport}),wallet:createOwnWalletReadPreview(client,{enabled:true,readTransport})})];
  const mounted=[];try{
-  if(mode==='both')mounted.push(mountAccountCloudPreview(child(),{enabled:true,auth:client.auth,document:doc,profile:createProfileReadPreview(client,{enabled:true}),wallet:createOwnWalletReadPreview(client,{enabled:true})}));
-  mounted.push(mountWebTextCatalog(child(),createWebTextCatalogPreview(client,{enabled:true}),{enabled:true,auth:client.auth,document:doc}));
-  mounted.push(mountMobileCloudRead(child(),createCloudReadPreview(client,{enabled:true,editEnabled:false}),{enabled:true,editEnabled:false,auth:client.auth,document:doc}));
+  if(mode==='both')mounted.push(mountAccountCloudPreview(child(),{enabled:true,auth:client.auth,document:doc,profile:createProfileReadPreview(client,{enabled:true,readTransport}),wallet:createOwnWalletReadPreview(client,{enabled:true,readTransport})}));
+  mounted.push(mountWebTextCatalog(child(),createWebTextCatalogPreview(client,{enabled:true,readTransport}),{enabled:true,auth:client.auth,document:doc}));
+  mounted.push(mountMobileCloudRead(child(),createCloudReadPreview(client,{enabled:true,editEnabled:false,readTransport}),{enabled:true,editEnabled:false,auth:client.auth,document:doc}));
   mounted.push(mountWebCloudGallery(child(),createWebCloudGalleryPreview(client,{enabled:true,writeEnabled:false,baseUrl:client.supabaseUrl,publishableKey:client.supabaseKey}),{enabled:true,writeEnabled:false,auth:client.auth,document:doc}));return mounted;}catch(e){for(const x of mounted)x?.close();throw e;}
 }
 if(typeof window!=='undefined'&&WEB_OWNER_READ_ONLY_PILOT){

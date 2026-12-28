@@ -1,3 +1,4 @@
+import {verifiedPanelBinding,samePanelBinding} from '../../owner-panel-read-transport.mjs';
 // Read-only compatibility candidate. Not wired to the live website. No write/import/delete/paid routes.
 const uid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const rid=/^[A-Za-z0-9._:-]{1,128}$/;
@@ -30,10 +31,11 @@ function validWorkspace(kind,v){
  }
  return false;
 }
-export function createCloudReadPreview(client,{enabled=false,editEnabled=false,newMutation=()=>crypto.randomUUID()}={}){
+export function createCloudReadPreview(client,{enabled=false,editEnabled=false,readTransport,newMutation=()=>crypto.randomUUID()}={}){
  let epoch=0;const chatCache=new Map(),workspaceCache=new Map();
- function invalidate(){epoch++;chatCache.clear();workspaceCache.clear();}
+ function invalidate(){epoch++;chatCache.clear();workspaceCache.clear();readTransport?.invalidate();}
  async function bind(){
+  if(readTransport)return verifiedPanelBinding(client);
   try{
    const verified=await client.auth.getUser();const user=verified?.data?.user;
    const sessionResult=await client.auth.getSession(),session=sessionResult?.data?.session;
@@ -49,11 +51,11 @@ export function createCloudReadPreview(client,{enabled=false,editEnabled=false,n
   if(!account||mark!==epoch)return null;
   return {mark,account};
  }
- async function current(b){if(b.mark!==epoch)return false;const a=await bind();return b.mark===epoch&&a?.id===b.account.id&&a?.token===b.account.token;}
+ async function current(b){if(b.mark!==epoch)return false;if(readTransport)return await samePanelBinding(client,b.account)&&b.mark===epoch;const a=await bind();return b.mark===epoch&&a?.id===b.account.id&&a?.token===b.account.token;}
  async function scoped(b,name,args){
   if(!(await current(b)))return err('account_changed');
   try{
-   const r=await client.rpc(name,{p_expected_user:b.account.id,...args});
+   const r=await (readTransport?readTransport.rpc(b.account,name,{p_expected_user:b.account.id,...args}):client.rpc(name,{p_expected_user:b.account.id,...args}));
    if(!(await current(b)))return err('account_changed');
    if(r?.error)return err(r.error.code==='42501'?'denied':'unavailable');
    return {state:'ok',data:r?.data};
@@ -95,7 +97,7 @@ export function createCloudReadPreview(client,{enabled=false,editEnabled=false,n
  function sameBinding(a,b){return a.mark===b.mark&&a.account.id===b.account.id&&a.account.token===b.account.token;}
  const canonical=v=>v&&typeof v==='object'?(Array.isArray(v)?'['+v.map(canonical).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}'):JSON.stringify(v);
  async function editChatMetadata(id,revision,changes,{confirmed=false}={}){
-  if(enabled!==true||editEnabled!==true)return err('not_enabled');
+  if(enabled!==true||editEnabled!==true||readTransport)return err('not_enabled');
   if(confirmed!==true)return err('consent_required');
   if(typeof id!=='string'||!rid.test(id)||!pos(revision)||!changes||Array.isArray(changes)||typeof changes!=='object'||!Object.keys(changes).length||Object.keys(changes).some(k=>!['title','pinned','archived'].includes(k)))return err('invalid');
   if(Object.hasOwn(changes,'title')&&!str(changes.title,200,1)||['pinned','archived'].some(k=>Object.hasOwn(changes,k)&&typeof changes[k]!=='boolean'))return err('invalid');
@@ -112,7 +114,7 @@ export function createCloudReadPreview(client,{enabled=false,editEnabled=false,n
   return err('unknown');
  }
  async function setTaskDone({kind,revision,index,projectId=null,done,confirmed=false}={}){
-  if(enabled!==true||editEnabled!==true)return err('not_enabled');
+  if(enabled!==true||editEnabled!==true||readTransport)return err('not_enabled');
   if(confirmed!==true)return err('consent_required');
   if(!['projects','tasks'].includes(kind)||!pos(revision)||!Number.isSafeInteger(index)||index<0||typeof done!=='boolean'||(kind==='projects'?typeof projectId!=='string'||!str(projectId,128,1):projectId!==null))return err('invalid');
   const b=await start(),entry=workspaceCache.get(kind);if(!b||!entry||!sameBinding(b,entry.b)||entry.row.revision!==revision)return err('refresh_required');

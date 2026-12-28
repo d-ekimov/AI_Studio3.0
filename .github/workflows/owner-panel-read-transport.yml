@@ -1,0 +1,14 @@
+name: Owner panel direct read-only transport candidate
+on:
+  push:
+    branches: ['work/057-owner-panel-read-transport-20261229']
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node --test docs/web-interop-preview/owner-panel-read-transport.test.mjs docs/web-interop-preview/owner-web-pilot.test.mjs tests/owner-preview-page.test.mjs

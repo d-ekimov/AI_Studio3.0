@@ -1,3 +1,4 @@
+import {verifiedPanelBinding,samePanelBinding} from '../../owner-panel-read-transport.mjs';
 // Disabled read-only wallet compatibility contract. No live site / APK integration or payment route.
 const uid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const currency=v=>typeof v==='string'&&/^[A-Z]{3}$/.test(v);
@@ -35,10 +36,11 @@ export function formatMinor(v,minorUnits){
  const n=BigInt(v),a=n<0n?-n:n,scale=10n**BigInt(minorUnits);
  return (n<0n?'-':'')+(a/scale).toString()+(minorUnits?'.'+(a%scale).toString().padStart(minorUnits,'0'):'');
 }
-export function createOwnWalletReadPreview(client,{enabled=false}={}){
+export function createOwnWalletReadPreview(client,{enabled=false,readTransport}={}){
  let epoch=0;
- function invalidate(){epoch++;}
+ function invalidate(){epoch++;readTransport?.invalidate();}
  async function bind(){
+  if(readTransport)return verifiedPanelBinding(client);
   try{
    const u=await client.auth.getUser(),s=await client.auth.getSession(),m=await client.auth.mfa.getAuthenticatorAssuranceLevel();
    const id=u?.data?.user?.id,session=s?.data?.session;
@@ -47,10 +49,10 @@ export function createOwnWalletReadPreview(client,{enabled=false}={}){
   }catch{return null;}
  }
  async function start(){const mark=epoch,b=await bind();return b&&mark===epoch?{mark,...b}:null;}
- async function current(b){if(b.mark!==epoch)return false;const now=await bind();return b.mark===epoch&&now?.id===b.id&&now?.token===b.token;}
+ async function current(b){if(b.mark!==epoch)return false;if(readTransport)return await samePanelBinding(client,b)&&b.mark===epoch;const now=await bind();return b.mark===epoch&&now?.id===b.id&&now?.token===b.token;}
  async function read(b,name,args){
   if(!(await current(b)))return error('account_changed');
-  try{const r=await client.rpc(name,{p_expected:b.id,...args});if(!(await current(b)))return error('account_changed');if(r?.error)return error(r.error.code==='42501'?'denied':'unavailable');return {state:'ok',data:r?.data};}catch{return error('unavailable');}
+  try{const r=await (readTransport?readTransport.rpc(b,name,{p_expected:b.id,...args}):client.rpc(name,{p_expected:b.id,...args}));if(!(await current(b)))return error('account_changed');if(r?.error)return error(r.error.code==='42501'?'denied':'unavailable');return {state:'ok',data:r?.data};}catch{return error('unavailable');}
  }
  async function snapshot(c='RUB'){
   if(enabled!==true)return error('not_enabled');if(!currency(c))return error('invalid');

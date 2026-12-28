@@ -1,3 +1,4 @@
+import {verifiedPanelBinding,samePanelBinding} from './owner-panel-read-transport.mjs';
 // Disabled web catalog candidate. Reads only the existing central catalog action, never a generation.
 const expected={
  'gpt-6-sol':'openai','gpt-5-6-sol':'openai','gpt-5-6-luna':'openai','gpt-5-6-terra':'openai','gpt-4-1-mini':'openai',
@@ -19,20 +20,21 @@ function validate(data){
  }
  return Object.freeze(out);
 }
-export function createWebTextCatalogPreview(client,{enabled=false}={}){
+export function createWebTextCatalogPreview(client,{enabled=false,readTransport}={}){
  let epoch=0,loaded=null;
- function invalidate(){epoch++;loaded=null;}
+ function invalidate(){epoch++;loaded=null;readTransport?.invalidate();}
  async function bind(){
+  if(readTransport){const s=await verifiedPanelBinding(client);return s?{id:s.id,t:s.token,epoch}:null;}
   try{const u=await client.auth.getUser(),s=await client.auth.getSession(),m=await client.auth.mfa.getAuthenticatorAssuranceLevel(),id=u?.data?.user?.id,t=s?.data?.session?.access_token;
    if(u?.error||s?.error||m?.error||!UUID.test(id||'')||s?.data?.session?.user?.id!==id||typeof t!=='string'||!t||!['aal1','aal2'].includes(m?.data?.currentLevel)||(m.data.nextLevel==='aal2'&&m.data.currentLevel!=='aal2'))return null;
    return {id,t,epoch};
   }catch{return null;}
  }
- async function current(a){if(a.epoch!==epoch)return false;const n=await bind();return a.epoch===epoch&&n?.id===a.id&&n?.t===a.t;}
+ async function current(a){if(a.epoch!==epoch)return false;if(readTransport)return await samePanelBinding(client,{id:a.id,token:a.t})&&a.epoch===epoch;const n=await bind();return a.epoch===epoch&&n?.id===a.id&&n?.t===a.t;}
  async function load(){if(enabled!==true)return fail('not_enabled');loaded=null;const mark=epoch,a=await bind();if(!a||mark!==epoch)return fail('denied');
   try{
    if(!(await current(a)))return fail('account_changed');
-   const r=await client.functions.invoke('genapi',{body:{action:'catalog'},headers:{Authorization:'Bearer '+a.t}});
+   const r=await (readTransport?readTransport.catalog({id:a.id,token:a.t}):client.functions.invoke('genapi',{body:{action:'catalog'},headers:{Authorization:'Bearer '+a.t}}));
    if(!(await current(a)))return fail('account_changed');if(r.error)return fail('unavailable');
    const models=validate(r.data);if(!models)return fail('invalid_response');loaded={a,models};return {state:'ok',models,chatLengthLimits:Object.freeze({short:512,medium:1024,long:2048})};
   }catch{return fail('unavailable');}

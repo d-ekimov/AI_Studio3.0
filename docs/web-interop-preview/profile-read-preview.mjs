@@ -1,3 +1,4 @@
+import {verifiedPanelBinding,samePanelBinding} from '../../owner-panel-read-transport.mjs';
 // Disabled own-profile/session preview; no public avatar publication, shared cookies,
  // password handling, account linking, logout or live client changes.
 const ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -20,23 +21,24 @@ function validPng(b){
  const view=new DataView(b.buffer,b.byteOffset,b.byteLength),w=view.getUint32(16),h=view.getUint32(20);
  return w>=1&&h>=1&&w<=2048&&h<=2048;
 }
-export function createProfileReadPreview(client,{enabled=false,readPrivateAvatar}={}){
+export function createProfileReadPreview(client,{enabled=false,readPrivateAvatar,readTransport}={}){
  let epoch=0,profile=null;
- function invalidate(){epoch++;profile=null;}
+ function invalidate(){epoch++;profile=null;readTransport?.invalidate();}
  async function bind(){
+  if(readTransport)return verifiedPanelBinding(client);
   try{const u=await client.auth.getUser(),s=await client.auth.getSession(),m=await client.auth.mfa.getAuthenticatorAssuranceLevel(),user=u?.data?.user,session=s?.data?.session;
    if(u?.error||s?.error||m?.error||!ID.test(user?.id||'')||session?.user?.id!==user.id||typeof session.access_token!=='string'||!session.access_token||!['aal1','aal2'].includes(m?.data?.currentLevel)||(m.data.nextLevel==='aal2'&&m.data.currentLevel!=='aal2'))return null;
    return {id:user.id,token:session.access_token};
   }catch{return null;}
  }
  async function start(){const mark=epoch,b=await bind();return b&&mark===epoch?{mark,...b}:null;}
- async function current(b){if(b.mark!==epoch)return false;const now=await bind();return b.mark===epoch&&now?.id===b.id&&now?.token===b.token;}
+ async function current(b){if(b.mark!==epoch)return false;if(readTransport)return await samePanelBinding(client,b)&&b.mark===epoch;const now=await bind();return b.mark===epoch&&now?.id===b.id&&now?.token===b.token;}
  async function readProfile(){
   if(enabled!==true)return error('not_enabled');
   profile=null;const b=await start();if(!b)return error('denied');if(!(await current(b)))return error('account_changed');
   try{
    // Exact owner filter; never read or fetch arbitrary legacy public avatar URLs.
-   const r=await client.from('ravdic_profiles').select(fields.join(',')).eq('user_id',b.id).limit(2);
+   const r=await (readTransport?readTransport.profile(b):client.from('ravdic_profiles').select(fields.join(',')).eq('user_id',b.id).limit(2));
    if(!(await current(b)))return error('account_changed');
    if(r?.error)return error(r.error.code==='42501'?'denied':'unavailable');
    if(!Array.isArray(r.data)||r.data.length>1)return error('invalid_response');if(r.data.length===0)return error('missing');
@@ -59,7 +61,7 @@ export function createProfileReadPreview(client,{enabled=false,readPrivateAvatar
  }
  async function sessions(){
   if(enabled!==true)return error('not_enabled');const b=await start();if(!b)return error('denied');if(!(await current(b)))return error('account_changed');
-  try{const r=await client.rpc('ravdic_my_sessions',{});if(!(await current(b)))return error('account_changed');if(r?.error)return error(r.error.code==='42501'?'denied':'unavailable');if(!validSessions(r.data))return error('invalid_response');
+  try{const r=await (readTransport?readTransport.rpc(b,'ravdic_my_sessions',{}):client.rpc('ravdic_my_sessions',{}));if(!(await current(b)))return error('account_changed');if(r?.error)return error(r.error.code==='42501'?'denied':'unavailable');if(!validSessions(r.data))return error('invalid_response');
    return {state:'ok',readOnly:true,total:r.data.total,rows:Object.freeze(r.data.rows.map(x=>Object.freeze({...x})))};
   }catch{return error('unavailable');}
  }
