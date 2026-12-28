@@ -15,8 +15,10 @@ export function createOwnerWebPilotGate(client,{enabled=false,walletFactory=crea
  const wallet=walletFactory(client,{enabled});
  function invalidate(){epoch++;active=null;wallet.invalidate();}
  async function bind(){
-  try{const u=await client.auth.getUser(),s=await client.auth.getSession(),m=await client.auth.mfa.getAuthenticatorAssuranceLevel(),id=u?.data?.user?.id,token=s?.data?.session?.access_token;
-   if(u?.error||s?.error||m?.error||!UUID.test(id||'')||s?.data?.session?.user?.id!==id||typeof token!=='string'||!token||!['aal1','aal2'].includes(m?.data?.currentLevel)||(m.data.nextLevel==='aal2'&&m.data.currentLevel!=='aal2'))return null;
+  try{const s=await client.auth.getSession(),session=s?.data?.session,token=session?.access_token;
+   if(s?.error||!UUID.test(session?.user?.id||'')||typeof token!=='string'||!token)return null;
+   const u=await client.auth.getUser(),m=await client.auth.mfa.getAuthenticatorAssuranceLevel(),id=u?.data?.user?.id;
+   if(u?.error||m?.error||!UUID.test(id||'')||session.user.id!==id||!['aal1','aal2'].includes(m?.data?.currentLevel)||(m.data.nextLevel==='aal2'&&m.data.currentLevel!=='aal2'))return null;
    return {id,token,epoch};
   }catch{return null;}
  }
@@ -34,20 +36,21 @@ export function createOwnerWebPilotGate(client,{enabled=false,walletFactory=crea
  async function authorized(){const a=active;return a!==null&&await current(a)&&active===a;}
  return {authorize,authorized,invalidate};
 }
-export function mountOwnerWebPilot(root,client,{enabled=false,mode='studio',document:doc=globalThis.document,gateFactory=createOwnerWebPilotGate,viewFactory=defaultViews}={}){
- if(!root||!client||enabled!==true||!['studio','account'].includes(mode))return null;
+export function mountOwnerWebPilot(root,client,{enabled=false,mode='studio',document:doc=globalThis.document,gateFactory=createOwnerWebPilotGate,viewFactory=defaultViews,timeoutMs=15000}={}){
+ if(!root||!client||enabled!==true||!['studio','account','both'].includes(mode))return null;
  const el=(tag,text)=>{const e=doc.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
  let epoch=0,busy=false,closed=false,controllers=[],sub;
  const gate=gateFactory(client,{enabled:true}),heading=el('h2','Закрытый просмотр RAVDIC'),note=el('p','Доступ только подтверждённому аккаунту пилота. Новые генерации, изменения, удаление и платежи здесь не запускаются.'),status=el('p','Нажмите для проверки доступа.'),panel=el('div'),open=el('button','Открыть закрытые функции');status.setAttribute('role','status');status.setAttribute('aria-live','polite');open.type='button';
  function clear(){epoch++;busy=false;gate.invalidate();for(const c of controllers)c?.close();controllers=[];panel.replaceChildren();panel.hidden=true;open.disabled=false;status.textContent='Данные очищены. Подтвердите доступ заново.';}
  async function start(){
   if(busy||closed)return;clear();const mark=epoch;busy=true;open.disabled=true;status.textContent='Проверяем доступ на сервере…';
-  try{const r=await gate.authorize();if(closed||mark!==epoch)return;
-   if(r.state!=='ok'||!(await gate.authorized())||mark!==epoch){if(mark===epoch)status.textContent='Закрытый доступ не подтверждён.';return;}
+  let timer;try{const r=await Promise.race([ (async()=>{const a=await gate.authorize();if(a.state!=='ok')return a;return {state:(await gate.authorized())?'ok':'denied'};})(),new Promise(resolve=>{timer=setTimeout(()=>resolve({state:'timeout'}),timeoutMs);})]);if(closed||mark!==epoch)return;
+   if(r.state==='timeout'){gate.invalidate();status.textContent='Сервер не ответил. Повторите проверку доступа.';return;}
+   if(r.state!=='ok'){status.textContent='Закрытый доступ не подтверждён.';return;}
    // Every view rechecks user/session and its own server authorization when explicitly loaded.
    controllers=viewFactory(mode,panel,client,doc);panel.hidden=false;status.textContent='Доступ подтверждён. Выберите раздел для просмотра.';
   }catch{if(mark===epoch){for(const c of controllers)c?.close();controllers=[];panel.replaceChildren();panel.hidden=true;status.textContent='Не удалось подтвердить доступ.';}}
-  finally{if(mark===epoch){busy=false;open.disabled=false;}}
+  finally{clearTimeout(timer);if(mark===epoch){busy=false;open.disabled=false;}}
  }
  open.addEventListener('click',start);root.hidden=false;panel.hidden=true;root.replaceChildren(heading,note,open,status,panel);
  if(typeof client.auth?.onAuthStateChange==='function')sub=client.auth.onAuthStateChange(clear)?.data?.subscription;
@@ -58,6 +61,7 @@ function defaultViews(mode,panel,client,doc){
  const child=()=>{const e=doc.createElement('section');e.className='settings-card';panel.append(e);return e;};
  if(mode==='account')return [mountAccountCloudPreview(child(),{enabled:true,auth:client.auth,document:doc,profile:createProfileReadPreview(client,{enabled:true}),wallet:createOwnWalletReadPreview(client,{enabled:true})})];
  const mounted=[];try{
+  if(mode==='both')mounted.push(mountAccountCloudPreview(child(),{enabled:true,auth:client.auth,document:doc,profile:createProfileReadPreview(client,{enabled:true}),wallet:createOwnWalletReadPreview(client,{enabled:true})}));
   mounted.push(mountWebTextCatalog(child(),createWebTextCatalogPreview(client,{enabled:true}),{enabled:true,auth:client.auth,document:doc}));
   mounted.push(mountMobileCloudRead(child(),createCloudReadPreview(client,{enabled:true,editEnabled:false}),{enabled:true,editEnabled:false,auth:client.auth,document:doc}));
   mounted.push(mountWebCloudGallery(child(),createWebCloudGalleryPreview(client,{enabled:true,writeEnabled:false,baseUrl:client.supabaseUrl,publishableKey:client.supabaseKey}),{enabled:true,writeEnabled:false,auth:client.auth,document:doc}));return mounted;}catch(e){for(const x of mounted)x?.close();throw e;}

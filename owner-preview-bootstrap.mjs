@@ -8,10 +8,10 @@ export function mountOwnerPreviewPage(root,client,{enabled=false,document:doc=gl
  const el=(tag,txt)=>{const x=doc.createElement(tag);if(txt!==undefined)x.textContent=txt;return x;};
  if(enabled!==true){root.replaceChildren(el('p','Закрытая версия пока выключена.'));return null;}
  if(!client){root.replaceChildren(el('p','Не удалось подключить аккаунт. Войдите через обычный сайт и вернитесь сюда.'));return null;}
- const note=el('p','Для проверки войдите в обычный AI Studio под тем же аккаунтом Google, затем вернитесь на эту страницу. Доступ отдельно проверяется сервером. Здесь нет генераций, пополнений, списаний, импорта или удаления.');
- const a=el('section'),b=el('section');root.replaceChildren(note,a,b);
- const controllers=[];try{controllers.push(mount(a,client,{enabled:true,mode:'account',document:doc}));controllers.push(mount(b,client,{enabled:true,mode:'studio',document:doc}));}catch{for(const c of controllers)c?.close();root.replaceChildren(el('p','Закрытую версию открыть не удалось.'));return null;}
- return {clear(){for(const c of controllers)c?.clear();},close(){for(const c of controllers)c?.close();}};
+ const note=el('p','Если вы ещё не вошли, нажмите «Войти» вверху. Обычный сайт откроется в новой вкладке: войдите через тот же Google-аккаунт, что на телефоне, затем вернитесь сюда и нажмите одну кнопку ниже. Если вход уже выполнен, просто нажмите эту кнопку. Здесь нет генераций, пополнений, списаний, импорта или удаления.');
+ const panel=el('section');root.replaceChildren(note,panel);
+ let controller;try{controller=mount(panel,client,{enabled:true,mode:'both',document:doc});}catch{controller?.close();root.replaceChildren(el('p','Закрытую версию открыть не удалось.'));return null;}
+ return {clear(){controller?.clear();},close(){controller?.close();}};
 }
 async function bootstrap(){
  const root=document.querySelector('#ownerPreviewPage[data-owner-preview-page]');
