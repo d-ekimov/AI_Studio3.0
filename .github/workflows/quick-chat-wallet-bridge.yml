@@ -18,6 +18,7 @@ jobs:
           --health-cmd "pg_isready -U postgres -d ravdic_quick_chat_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --test docs/web-interop-preview/quick-chat-stream.test.mjs docs/web-interop-preview/quick-chat-wallet-adapter.test.mjs
       - run: |
           node -e "const fs=require('node:fs');const p='docs/web-interop-preview/quick-chat-wallet-bridge-draft.sql';const s=fs.readFileSync(p,'utf8');if(!s.endsWith('ROLLBACK;\\n')||s.match(/ROLLBACK;/g).length!==1)throw Error('draft guard');fs.writeFileSync('docs/web-interop-preview/quick-chat-wallet-bridge-install-fixture.sql',s.replace(/ROLLBACK;\\n$/,'COMMIT;\\n'))"
           psql -h 127.0.0.1 -U postgres -d ravdic_quick_chat_fixture -v ON_ERROR_STOP=1 -f docs/web-interop-preview/quick-chat-wallet-bridge-fixture.sql

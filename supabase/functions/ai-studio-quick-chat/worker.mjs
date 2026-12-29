@@ -109,6 +109,7 @@ export function createQuickChatHandler({env=name=>Deno.env.get(name),fetcher=fet
     start(controller){
      const emit=(event,extra)=>{if(detached)return;try{controller.enqueue(new TextEncoder().encode("event: "+event+"\ndata: "+JSON.stringify({requestId,modelId,...extra})+"\n\n"));}catch{detached=true;}};
      const job=Promise.resolve().then(async()=>{
+      let settlementConfirmed=false;
       try{
        if(!deferred)throw Error("durable continuation unavailable");
        const response=await provider.open({route,question,maxTokens:reserved.maxTokens});
@@ -120,11 +121,11 @@ export function createQuickChatHandler({env=name=>Deno.env.get(name),fetcher=fet
        // A provider id/usage tuple is evidence, not a financial receipt. Adapter reconciles
        // against actual provider usage and atomically settles the exact wallet hold before done.
        const paid=await admission.settle({...binding,providerId:receipt.providerId,usage:receipt.usage});
-       if(paid?.state!=="settled"||!UUID.test(paid.receiptId))throw Error("settlement unavailable");
+       if(paid?.state!=="settled"||!UUID.test(paid.receiptId))throw Error("settlement unavailable");settlementConfirmed=true;
        // If the user logged out while the provider ran, settle safely but never emit a new answer.
        if(!visible||await admission.current(scope)!==true){emit("error",{code:"denied"});return;}
        emit("done",{receiptId:paid.receiptId});
-      }catch{try{await admission.unknown(binding);}catch{}emit("error",{code:"unknown"});}
+      }catch{if(!settlementConfirmed)try{await admission.unknown(binding);}catch{}emit("error",{code:"unknown"});}
       finally{if(!detached)try{controller.close();}catch{}}
      });
      try{keepAlive(job);deferred=true;}catch{deferred=false;}
