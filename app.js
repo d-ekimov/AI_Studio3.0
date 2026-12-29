@@ -1018,8 +1018,10 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     const status=round.status,active=['ready','claimed','settlement_unknown','stopped','receipt_unconfirmed'].includes(status);
     $('#multiRunStatus').textContent=status==='completed'?'Обсуждение завершено. История сохранена на сервере.':status==='receipt_unconfirmed'?'Создание раунда не подтверждено. Проверь состояние, не отправляй заново.':status==='settlement_unknown'?'Результат участника не подтверждён. Автоповтор отключён.':'Состояние раунда: '+status;
     if(active)nativeControlButton(panel,'Проверить состояние',async()=>{if(multiSending)return;try{const client=sharedMulti,current=nativeMultiState,r=await client.status(round.id);if(sharedMulti!==client||nativeMultiState!==current)return;current.round=r;if(current.awaitingRich&&r.attachments?.length){current.awaitingRich=false;multiFiles.clear();$('#multiMessageInput').value='';}renderNativeRound(r);await refreshNativeMessages();}catch{toast('Сервер не подтвердил состояние.');}},multiSending);
-    if(status==='ready')nativeControlButton(panel,'Продолжить',()=>executeNativeMulti({...round,interrupted:false}),multiSending);
-    if(status==='ready'||status==='claimed')nativeControlButton(panel,'Остановить',async()=>{const client=sharedMulti,current=nativeMultiState;try{const r=await client.control(round,'stop');if(sharedMulti!==client||nativeMultiState!==current)return;current.round=r;renderNativeRound(r);}catch{if(sharedMulti===client&&nativeMultiState===current)toast('Остановка не подтверждена.');}});
+    if(round.researchMode){const labels={queued:'Поисковый запрос в очереди',running:'Идёт общее исследование',ready:'Материалы получены; участники отвечают по источникам',failed:'Исследование завершилось с ошибкой',unknown:'Результат поискового шага не подтверждён',cancelled:'Исследование отменено',disabled:'Исследование пока недоступно'};if(status!=='completed')$('#multiRunStatus').textContent=round.researchCancelState==='cancellation_pending'?'Отмена запрошена; ждём подтверждения начатых шагов.':labels[round.researchStatus]||$('#multiRunStatus').textContent;}
+    if(status==='ready'&&!round.researchCancelRequested&&!['cancelled','failed','unknown','disabled'].includes(round.researchStatus))nativeControlButton(panel,'Продолжить',()=>executeNativeMulti({...round,interrupted:false}),multiSending);
+    if(round.researchMode&&(status==='ready'||status==='claimed'||round.researchCancelRequested&&['queued','running','unknown'].includes(round.researchStatus)))nativeControlButton(panel,round.researchCancelRequested?'Проверить отмену':'Остановить исследование',async()=>{if(!round.researchCancelRequested&&!confirm('Остановить исследование? Уже начатый запрос может быть оплачен.'))return;const client=sharedMulti,current=nativeMultiState;try{const r=await client.cancelResearch(round,true);if(sharedMulti!==client||nativeMultiState!==current)return;current.round=r;renderNativeRound(r);await refreshNativeMessages();}catch{if(sharedMulti===client&&nativeMultiState===current)toast('Остановка не подтверждена.');}});
+    else if(status==='ready'||status==='claimed')nativeControlButton(panel,'Остановить',async()=>{const client=sharedMulti,current=nativeMultiState;try{const r=await client.control(round,'stop');if(sharedMulti!==client||nativeMultiState!==current)return;current.round=r;renderNativeRound(r);}catch{if(sharedMulti===client&&nativeMultiState===current)toast('Остановка не подтверждена.');}});
     if(round.canResume)nativeControlButton(panel,'Возобновить',()=>nativeAction(round,'resume'),multiSending);
     if(round.canRetry)nativeControlButton(panel,'Повторить участника',()=>nativeAction(round,'retry'),multiSending);
     if(round.canSkip)nativeControlButton(panel,'Пропустить участника',()=>nativeAction(round,'skip'),multiSending);
@@ -1106,15 +1108,17 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     if(multiSending||!nativeMultiState||!currentUser)return;
     const client=sharedMulti,owner=currentUser.id,current=nativeMultiState,isCurrent=()=>sharedMulti===client&&currentUser?.id===owner&&nativeMultiState===current;
     multiSending=true;const input=$('#multiMessageInput'),button=$('#multiChatForm button[type="submit"]');input.disabled=true;button.disabled=true;multiFiles.lock(true);multiResearch.lock(true);
-    try{current.round=round;renderNativeRound(round);const result=await client.run(round,async r=>{if(!isCurrent())throw Error('Account changed');current.round=r;renderNativeRound(r);await refreshNativeMessages();});if(!isCurrent())return;current.round=result;await refreshNativeMessages();}
+    try{current.round=round;renderNativeRound(round);const result=await client.run(round,async r=>{if(!isCurrent())throw Error('Account changed');const before=current.round?.currentIndex;current.round=r;renderNativeRound(r);if(before!==r.currentIndex||!r.researchMode)await refreshNativeMessages();});if(!isCurrent())return;current.round=result;await refreshNativeMessages();}
     catch{if(isCurrent())toast('Раунд не подтверждён. Проверь состояние, не отправляй заново.');}
     finally{if(isCurrent()){multiSending=false;input.disabled=false;button.disabled=false;multiFiles.lock(false);multiResearch.lock(false);await loadSharedMultiList();if(isCurrent())renderNativeRound(current.round);}}
   }
   async function sendSharedMulti(prompt,models,sequential,requestedFiles){
     if(!sharedMulti||multiSending||multiOpening)return;
-    if(multiResearch.mode()!=='off'){toast('Интернет-исследование в новом Мульти-ИИ пока не подключено.');return;}
+    const researchMode=multiResearch.mode();
+    if(researchMode!=='off'&&(!sharedMultiCaps?.nativeResearch||sharedMultiCaps.researchHistoryVersion!==1)){toast('Совместное исследование пока недоступно.');return;}
+    if(researchMode!=='off'&&!confirm('Запустить одно общее интернет-исследование для выбранных моделей? В поисковую систему уйдёт только введённый запрос. Прикреплённые файлы используются выбранными моделями для ответов. Начатые платные шаги не повторяются автоматически.'))return;
     if(nativeMultiState?.legacy){if(!await bindSharedMulti(nativeMultiState.row))return;}
-    if(nativeMultiState?.round&&['ready','claimed','stopped','settlement_unknown','receipt_unconfirmed'].includes(nativeMultiState.round.status)){toast('Сначала продолжи или проверь прежний раунд.');return;}
+    if(nativeMultiState?.round&&['ready','claimed','stopped','settlement_unknown','receipt_unconfirmed'].includes(nativeMultiState.round.status)&&!(nativeMultiState.round.status==='stopped'&&nativeMultiState.round.researchStatus==='cancelled')){toast('Сначала продолжи или проверь прежний раунд.');return;}
     const client=sharedMulti,owner=currentUser?.id;if(!client||!owner)return;
     const previous=nativeMultiState,prior=nativePreviousToggle().checked,isOwner=()=>sharedMulti===client&&currentUser?.id===owner;
     const input=$('#multiMessageInput'),button=$('#multiChatForm button[type="submit"]');multiSending=true;input.disabled=true;button.disabled=true;multiFiles.lock(true);multiResearch.lock(true);
@@ -1135,7 +1139,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
       const useExisting=pending?.state==='ready'&&confirm('Использовать загруженные ранее файлы: '+(pending.items||[]).map(i=>i.name).join(', ')+'?');
       if(pending?.state==='ready'&&!useExisting){renderNativePending(pending);return;}
       const args={...(previous&&!previous.legacy?{chatId:previous.chatId,branchId:previous.branchId}:{}),...(pending?.roundId?{roundId:pending.roundId}:{}),prompt,participants,sequential,sharePreviousRounds:prior};
-      const round=rich?await client.startWithFiles({...args,files,useExisting}):await client.start(args);
+      const round=researchMode!=='off'?await client.startResearch({...args,mode:researchMode,confirmed:true,withFiles:rich,files,useExisting}):rich?await client.startWithFiles({...args,files,useExisting}):await client.start(args);
       if(!isOwner())return;
       if(round.uploadPending){
         const b=round.batch;if(b?.batch){currentMultiChatId=round.chatId;nativeMultiState={chatId:round.chatId,branchId:round.branchId,round:previous?.round||null,pending:b,pendingOnly:!previous||previous.pendingOnly===true};renderNativePending(b);}

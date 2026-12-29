@@ -46,3 +46,39 @@ test("ordinary shared web Multi route uses prepared private files and rich displ
  const source=await readFile(new URL("./app.js",import.meta.url),"utf8");const a=source.slice(source.indexOf("async function sendSharedMulti("),source.indexOf("// Generate one reply per participant"));
  assert.match(a,/multiFiles.preparedFiles\(\)/);assert.match(a,/client.startWithFiles/);assert.doesNotMatch(a,/multiFiles.upload\(/);assert.match(source,/m.attachments\|\|\[\],m\)/);assert.match(source,/renderNativePending/);assert.match(source,/nativePreviousToggle/);assert.match(source,/renderNativeCatalog/);
 });
+
+const job="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa08",source="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa09";
+const researchCap={...cap,researchHistoryVersion:1,nativeResearch:true,researchModels:parts.map(x=>x.modelId)};
+const sourceCitation={source_id:source,label:"S1",url:"https://fixture.invalid/article",title:"Fixture",quote:"synthetic verified source"};
+const researchState=(index,status="ready",researchStatus="queued",replies=[])=>({...state(index,status),researchMode:"web",researchId:job,researchStatus,replies});
+test("native research explicit consent, one search job, bounded poll before participant replies",async()=>{
+ const calls=[],worker=[];let polls=0;
+ const c=createNativeMultiClient(async b=>{calls.push(b);if(b.action==="multi-capabilities")return researchCap;if(b.action==="multi-create-research")return researchState(0);if(b.action==="multi-status")return researchState(0,"ready",++polls===1?"running":"ready");if(b.action==="multi-advance")return researchState(b.expectedIndex+1,b.expectedIndex===1?"completed":"ready","ready",parts.slice(0,b.expectedIndex+1).map(p=>({modelId:p.modelId,text:"verified",researchId:job,citations:[sourceCitation]})));throw Error(b.action);},{owner,delay:async()=>{},transport:{nativeResearchStep:async(...a)=>worker.push(a)}});
+ await c.capabilities();await assert.rejects(c.startResearch({chatId:chat,branchId:branch,roundId:round,prompt:"question",participants:parts,mode:"web",confirmed:false}));assert.equal(calls.length,1);
+ const r=await c.startResearch({chatId:chat,branchId:branch,roundId:round,prompt:"question",participants:parts,mode:"web",confirmed:true});
+ assert.equal(calls[1].query,"question");assert.equal(calls[1].attachmentBatch,undefined);assert.equal(calls[1].researchHistoryVersion,1);
+ const result=await c.run(r);assert.equal(result.status,"completed");assert.deepEqual(worker,[[round,job]]);assert.deepEqual(calls.map(x=>x.action),["multi-capabilities","multi-create-research","multi-status","multi-status","multi-advance","multi-advance"]);
+});
+test("research history v3 retains exact sources and denies invalid source URL without fallback",async()=>{
+ let malformed=false;const calls=[];const c=createNativeMultiClient(async b=>{calls.push(b.action);if(b.action==="multi-capabilities")return {...researchCap,nativeResearch:false};return {messages:[{id:request,sequence_no:1,role:"assistant",content:"evidence",attachments:[],research_job_id:job,citations:[{...sourceCitation,url:malformed?"javascript:alert(1)":sourceCitation.url}]}],nextBefore:null};},{owner});await c.capabilities();
+ assert.deepEqual((await c.restoreAll(chat,branch))[0].citations,[sourceCitation]);malformed=true;await assert.rejects(c.restoreAll(chat,branch));
+ assert.deepEqual(calls,["multi-capabilities","multi-restore-research","multi-restore-research"]);
+});
+test("research with exact upload batch confirms once and lost create never restarts it",async()=>{
+ const calls=[];const t={nativeResearchStep:async()=>{},nativeUploadForBranch:async()=>readyBatch,nativeUploadPrepare:async()=>{throw Error("unexpected upload");}};
+ const c=createNativeMultiClient(async b=>{calls.push(b);if(b.action==="multi-capabilities")return researchCap;if(b.action==="multi-create-research")throw Error("lost");if(b.action==="multi-status")return {...researchState(0),attachments:[fd]};throw Error(b.action);},{owner,transport:t});
+ await c.capabilities();const args={chatId:chat,branchId:branch,roundId:round,prompt:"typed query",participants:parts,mode:"web",confirmed:true,withFiles:true,files:[]};
+ const blocked=await c.startResearch(args);assert.equal(blocked.uploadPending,true);
+ const recovered=await c.startResearch({...args,useExisting:true});assert.equal(recovered.preparedConfirmed,true);assert.equal(recovered.interrupted,true);assert.equal(calls[1].attachmentBatch,batch);assert.equal(calls[1].query,"typed query");assert.deepEqual(calls.map(x=>x.action),["multi-capabilities","multi-create-research","multi-status"]);
+});
+test("native research stop is explicit and cancellation never calls generic provider",async()=>{
+ const calls=[],c=createNativeMultiClient(async b=>{calls.push(b);if(b.action==="multi-capabilities")return researchCap;return {...researchState(0,"stopped","running"),researchCancelRequested:true,researchCancelState:"cancellation_pending"};},{owner});await c.capabilities();
+ await assert.rejects(c.cancelResearch(researchState(0),false));assert.equal(calls.length,1);
+ const result=await c.cancelResearch(researchState(0),true);assert.equal(result.researchCancelState,"cancellation_pending");assert.equal(calls[1].action,"multi-research-cancel");
+});
+
+test("normal web composer confirms one shared search before uploads and uses native research routes, no generic provider fallback",async()=>{
+ const source=await readFile(new URL("./app.js",import.meta.url),"utf8"),a=source.slice(source.indexOf("async function sendSharedMulti("),source.indexOf("// Generate one reply per participant"));
+ assert.ok(a.indexOf("Запустить одно общее интернет-исследование")<a.indexOf("multiFiles.preparedFiles()"));assert.match(a,/client.startResearch\(/);assert.doesNotMatch(a,/multiResearch.prepare\(|genapi.chat\(/);assert.match(source,/client.cancelResearch\(round,true\)/);assert.match(source,/m.attachments\|\|\[\],m\)/);
+ const t=await readFile(new URL("./shared-history-client.mjs",import.meta.url),"utf8");assert.match(t,/action:"native-step",researchHistoryVersion:1,roundId:round,id:job/);assert.match(t,/"multi-restore-research"/);
+});
