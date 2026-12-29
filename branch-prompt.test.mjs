@@ -1,0 +1,6 @@
+import test from "node:test";import assert from "node:assert/strict";import {verifiedBranchPrompt} from "./supabase/functions/genapi/branch-prompt.mjs";
+const id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",branch="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",u="cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const msg=(id,role,content)=>({id,role,content,attachments:[],citations:[],research_job_id:null});
+const claim={state:"admitted",claim:id,branchId:branch,model:"chatgpt",responseLength:"medium",messages:[msg(id,"system","Preference"),msg(u,"user","Prompt")]};
+const scope={expectedBranchId:branch,expectedModel:"chatgpt"};
+test("exact verified branch role separation and bounded bytes",()=>{const r=verifiedBranchPrompt(claim,scope);assert.equal(r.messages[0].role,"system");assert.equal(r.messages[1].role,"user");assert.equal(r.utf8Bytes,16);assert.throws(()=>verifiedBranchPrompt({...claim,branchId:id},scope));assert.throws(()=>verifiedBranchPrompt({...claim,messages:[...claim.messages].reverse()},scope));assert.throws(()=>verifiedBranchPrompt({...claim,messages:[{...claim.messages[0],attachments:[{}]},claim.messages[1]]},scope));assert.throws(()=>verifiedBranchPrompt({...claim,messages:[msg(id,"system","я".repeat(3001)),claim.messages[1]]},scope));});
