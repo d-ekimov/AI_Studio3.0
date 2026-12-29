@@ -34,8 +34,7 @@ export function patchNativeMultiGroundedStep(source){
   values(r.branch_id,r.chat_id,r.user_id,next_seq,'assistant',curr->>'modelId',p_result->>'text',r.id,r.plan->'participants'->i->>'name',r.plan->'participants'->i->>'avatar');`;
  s=once(s,ins,`insert into public.multi_memory_messages(branch_id,chat_id,user_id,sequence_no,role,participant_id,content,round_id,speaker,avatar,research_job_id,citations)
   values(r.branch_id,r.chat_id,r.user_id,next_seq,'assistant',curr->>'modelId',p_result->>'text',r.id,r.plan->'participants'->i->>'name',r.plan->'participants'->i->>'avatar',CASE WHEN r.plan?'researchMode' THEN (p_result->>'researchId')::uuid ELSE NULL END,CASE WHEN r.plan?'researchMode' THEN p_result->'citations' ELSE '[]'::jsonb END);`);
- s=once(s," elsif p_action in ('skip','reconcile') then\n  if i>=n","
- elsif p_action in ('skip','reconcile') then\n  IF p_action='reconcile' AND r.plan?'researchMode' AND r.status='settlement_unknown' AND st='unknown' AND ravdic_shared_route_private.native_multi_grounded_receipt(p_user,r.id,curr->>'modelId',r.attempt_id) IS NOT NULL THEN RETURN QUERY SELECT * FROM public.multi_041_step(p_round,p_user,'status',NULL,'{}'::jsonb);RETURN;END IF;\n  if i>=n");
+ s=once(s," elsif p_action in ('skip','reconcile') then\n  if i>=n"," elsif p_action in ('skip','reconcile') then\n  IF p_action='reconcile' AND r.plan?'researchMode' AND r.status='settlement_unknown' AND st='unknown' AND ravdic_shared_route_private.native_multi_grounded_receipt(p_user,r.id,curr->>'modelId',r.attempt_id) IS NOT NULL THEN RETURN QUERY SELECT * FROM public.multi_041_step(p_round,p_user,'status',NULL,'{}'::jsonb);RETURN;END IF;\n  if i>=n");
  return s;
 }
 export function patchNativeGroundedChat(source){
