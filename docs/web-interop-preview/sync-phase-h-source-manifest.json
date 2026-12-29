@@ -1,0 +1,52 @@
+[
+  {
+    "file": "shared-native-multi-research-schema-candidate.sql",
+    "blob": "5b0ccc01e6ba60e4edf771b2be2f3f279cb172e8",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-native-multi-research-binding-candidate.sql",
+    "blob": "70951e2f8cea85a2b524562c8848a763bee36b85",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-native-multi-research-step-candidate.sql",
+    "blob": "314bf0865e8731b564bd0dcdcdafb1195d3c973b",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-native-multi-grounded-receipts-candidate.sql",
+    "blob": "40f97f11c0653846d35cc0f29c493ef1748917fb",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-native-multi-research-cleanup-candidate.sql",
+    "blob": "817cd044deb7b9874a79602649e39b2fe1a4b702",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-native-multi-research-history-candidate.sql",
+    "blob": "740ab740c2a5739ff8b3a34623ce2f23bc315057",
+    "end": "COMMIT"
+  },
+  {
+    "file": "native-canonical-project-v4-candidate.sql",
+    "blob": "0c7182717d2dfbb05ccd17f5f97fa1869697395b",
+    "end": "COMMIT"
+  },
+  {
+    "file": "project-selected-native.sql",
+    "blob": "60ad124acc176ec611eea8b8ae5937663854ff51",
+    "end": "COMMIT"
+  },
+  {
+    "file": "multi-participant-memory-draft.sql",
+    "blob": "e3dc4ed9e8786391fec5a5b28870e292c554e811",
+    "end": "ROLLBACK"
+  },
+  {
+    "file": "project-file-copy-intent-draft.sql",
+    "blob": "64bcd503847f9e9c2271fa5143b3b47a0ab6a5ea",
+    "end": "ROLLBACK"
+  }
+]
