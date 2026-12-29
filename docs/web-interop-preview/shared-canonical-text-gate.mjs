@@ -45,7 +45,7 @@ export async function canonicalTextTurn({body,user,authorization,store,selectMod
  let payload;
  try{
   if(claim.model!==status.model||claim.responseLength!==status.responseLength||!Array.isArray(claim.messages))throw Error("claim mismatch");
-  payload=makePayload(claim.messages,model);
+  payload=await makePayload(claim.messages,model);
  }catch{
   const result=await settle("not_dispatched");return {state:result.state==="cancelled"?"cancelled":"receipt_unconfirmed",...(result.revision?{revision:result.revision}:{})};
  }

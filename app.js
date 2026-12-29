@@ -226,7 +226,7 @@ content.textContent=m.content ?? m.text ?? "";
     chats=rows.filter(r=>r.state!=='deleted').map(r=>{
       if(r.state==='deleting')return {...r,title:'Удаление…',messages:[]};
       const old=before.get(r.id);return {...r,messages:old?.revision===r.revision&&old.state==='active'?old.messages:[]};
-    });
+    }).sort((a,b)=>(Date.parse(b.updated_at)||0)-(Date.parse(a.updated_at)||0));
     if(activeChatId&&!chats.some(c=>c.id===activeChatId&&c.state==='active'))activeChatId=null;
     renderHistory();renderChat();
   }
