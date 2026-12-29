@@ -33,7 +33,10 @@ CREATE FUNCTION ravdic_shared_route_private.native_project_round_fence() RETURNS
 LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $f$
 BEGIN
  IF TG_OP='INSERT' THEN
-  IF NEW.plan?'projectContext' AND (current_user<>'postgres' OR NOT ravdic_shared_route_private.native_project_intent_matches(NEW.user_id,NEW.chat_id,NEW.branch_id,NEW.id,NEW.plan->'projectContext')) THEN RAISE EXCEPTION 'native project context unverified' USING ERRCODE='42501';END IF;
+  IF NEW.plan?'projectContext' THEN
+   IF current_user<>'postgres' THEN RAISE EXCEPTION 'native project context unverified' USING ERRCODE='42501';END IF;
+   IF NOT ravdic_shared_route_private.native_project_intent_matches(NEW.user_id,NEW.chat_id,NEW.branch_id,NEW.id,NEW.plan->'projectContext') THEN RAISE EXCEPTION 'native project context unverified' USING ERRCODE='42501';END IF;
+  END IF;
  ELSE
   IF (OLD.plan?'projectContext' OR NEW.plan?'projectContext') AND (OLD.plan IS DISTINCT FROM NEW.plan OR OLD.id IS DISTINCT FROM NEW.id OR OLD.user_id IS DISTINCT FROM NEW.user_id OR OLD.chat_id IS DISTINCT FROM NEW.chat_id OR OLD.branch_id IS DISTINCT FROM NEW.branch_id) THEN RAISE EXCEPTION 'native project context immutable' USING ERRCODE='42501';END IF;
  END IF;
