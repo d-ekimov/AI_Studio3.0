@@ -16,3 +16,33 @@ test("canonical workspace exact RPCs are authenticated, revision zero allowed an
  assert.deepEqual(f.calls.map(x=>x[0].split("/").at(-1)),["ai_shared_workspace_capability_v2","ai_shared_workspace_read_v2","ai_shared_workspace_apply_v2","ai_shared_workspace_receipt_v2"]);
  assert.deepEqual(f.calls[2][1],{p_expected:owner,p_revision:0,p_mutation:rq,p_op:{action:"project_patch",id,patch:{notes:"fixture"}}});assert.equal(f.calls[3][1].p_mutation,rq);
 });
+test("canonical project send binds stable ID/revision and never sends client snapshot; stale stops dispatch",async()=>{
+ const p={id:mid,revision:0,name:"private local preview",snapshot:"MUST NOT SEND"};
+ const f=fixture((url)=>url.endsWith("capability_v3")?{version:3,enabled:true}:url.endsWith("prepare_v3")?{state:"workspace_conflict",workspaceRevision:1}:assert.fail("unexpected dispatch"));
+ const c=await createSharedHistoryClient(f.args,f.options);
+ await assert.rejects(c.sendProject(id,2,"chatgpt","typed",p),/consent_required/);assert.equal(f.calls.length,0);
+ const x=await c.sendProject(id,2,"chatgpt","typed",p,{confirmed:true});assert.equal(x.state,"workspace_conflict");
+ assert.deepEqual(f.calls[1][1],{p_expected:owner,p_chat:id,p_request:rq,p_message:mid,p_revision:2,p_model:"chatgpt",p_text:"typed",p_project:mid,p_workspace_revision:0,p_confirmed:true,p_mode:null,p_batch:null,p_response_length:"long"});
+ assert.equal(f.calls.length,2);
+});
+test("canonical project research sends only typed prompt to private prepare; search gets IDs",async()=>{
+ const p={id:mid,revision:5};
+ const f=fixture(url=>url.endsWith("capability_v3")?{version:3,enabled:true}:url.endsWith("prepare_v3")?{state:"research_pending",revision:3}:url.endsWith("/research")?{state:"queued",researchId:id}:assert.fail("unexpected route"));
+ const c=await createSharedHistoryClient(f.args,f.options),r=await c.sendProject(id,2,"chatgpt","typed",p,{confirmed:true,researchMode:"web"});
+ assert.equal(r.preparedConfirmed,true);assert.equal(f.calls[1][1].p_mode,"web");assert.equal(f.calls[1][1].p_text,"typed");assert.deepEqual(f.calls[2][1],{action:"shared-start",chatId:id,requestId:rq});
+});
+test("canonical project cards require server receipt and exact frozen message; unverified raw markers stay plain",async()=>{
+ const snapshot={version:3,workspaceRevision:0,project:{id,name:"<script>private</script>",description:"d",notes:"n",instructions:"i",archived:false,state:"idea"},tasks:[{id:rq,title:"task",description:"",tag:"",done:false,priority:2,deadline:"2027-01-03"}]},
+ card={messageId:mid,projectId:id,workspaceRevision:0,text:"typed",snapshot},msg={id:mid,role:"user",content:"typed\n\n[AI_STUDIO_PROJECT_V1]\n"+JSON.stringify(snapshot)};
+ let cards=[];const f=fixture(url=>url.endsWith("capability_v3")?{version:3,enabled:true}:{state:"ready",cards});const c=await createSharedHistoryClient(f.args,f.options);
+ assert.equal((await c.projectCards(id,[msg])).size,0);cards=[card];assert.deepEqual((await c.projectCards(id,[msg])).get(mid),card);
+ assert.deepEqual(f.calls.at(-1)[1],{p_expected:owner,p_chat:id,p_messages:[mid]});
+ cards=[{...card,text:"different"}];await assert.rejects(c.projectCards(id,[msg]),/invalid_response/);
+ cards=[{...card,projectId:rq}];await assert.rejects(c.projectCards(id,[msg]),/invalid_response/);
+});
+test("canonical project file reuse binds project and verified batch in one RPC; no raw snapshot",async()=>{
+ const p={id:mid,revision:9},batch={state:"ready",batch:id,revision:4,items:[{item:mid,name:"a.txt",size:1,mime:"text/plain",state:"received"}]};
+ const f=fixture((url)=>url.endsWith("capability_v3")?{version:3,enabled:true}:url.endsWith("upload_for_chat_v2")?batch:url.endsWith("prepare_v3")?{state:"prepared",revision:5}:url.endsWith("/genapi")?{state:"settled",revision:6}:assert.fail("unexpected"));
+ const c=await createSharedHistoryClient(f.args,f.options),r=await c.sendFiles(id,3,"chatgpt","typed",[],{useExisting:true,project:p,confirmed:true});
+ assert.equal(r.state,"settled");assert.equal(f.calls[2][1].p_batch,id);assert.equal(f.calls[2][1].p_project,mid);assert.equal(f.calls[2][1].p_workspace_revision,9);assert.equal(f.calls[2][1].p_text,"typed");assert.equal(Object.hasOwn(f.calls[2][1],"p_project_snapshot"),false);
+});

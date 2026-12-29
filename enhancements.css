@@ -178,3 +178,5 @@ input[type=file][hidden]{display:none!important}.saved-attachments{white-space:n
 
 /* Shared workspace candidate: responsive controls, no raw HTML from project values. */
 .workspace-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0 16px}.workspace-toolbar>span{flex:1;min-width:180px}.workspace-task-row{flex-wrap:wrap}.workspace-task-row>.workflow-actions{margin-top:0;gap:5px}.workspace-task-row .task-copy small{color:var(--muted);display:block}.project-card>.workflow-actions{margin-top:8px}.dialog-field select{width:100%;background:var(--panel2);color:var(--text);border:1px solid var(--border);padding:10px;border-radius:8px}@media(max-width:760px){.workspace-task-row>.workflow-actions{flex-basis:100%}.workspace-toolbar>span{flex-basis:100%}}
+
+.project-context-card{margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere}.project-context-card summary{cursor:pointer;font-weight:600}.project-context-card p{margin:8px 0;white-space:pre-wrap}#chatProjectAttachment{margin:8px 0}

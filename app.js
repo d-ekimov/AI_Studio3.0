@@ -50,6 +50,7 @@
   let tasks = [];
   let projects = [];
   let workspaceClient=null,workspaceView=null,workspaceState="loading",workspacePending=false,workspaceBusy=false,workspaceShowArchived=false,workspaceTaskFilter="all";
+  let chatProject=null;
 
   let toastTimer;
   const toast = (msg) => { const el=$("#toast"); el.textContent=msg; el.classList.add("show"); clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.classList.remove("show"),2600); };
@@ -202,7 +203,45 @@ function renderSidebarProfile(user) {
       list.appendChild(p);
     }
   };
+
+  function renderProjectAttachment(){
+    if(!sharedRequested)return;let bar=$("#chatProjectAttachment");if(!bar){bar=document.createElement("div");bar.id="chatProjectAttachment";bar.className="workflow-status workspace-toolbar";$("#chatForm").before(bar);}
+    bar.replaceChildren();
+    const add=(name,action,disabled=false)=>{const b=document.createElement("button");b.type="button";b.className="outline-btn";b.textContent=name;b.disabled=disabled;b.addEventListener("click",action);bar.append(b);};
+    add(chatProject?"Выбрать другой проект":"Прикрепить проект",()=>chooseChatProject(),chatSending||!sharedSync||!workspaceClient);
+    if(chatProject){const label=document.createElement("span");label.textContent="Проект: "+chatProject.name+" · версия "+chatProject.revision;bar.append(label);add("Убрать",()=>{chatProject=null;renderProjectAttachment();},chatSending);}
+  }
+  async function chooseChatProject(preselected=null){
+    if(chatSending||!sharedSync||!workspaceClient)return;const client=sharedSync,owner=currentUser?.id,chat=activeChatId;
+    try{if(!await client.projectCapability()){toast("Прикрепление проектов ещё не включено.");return;}await loadProjectsAndTasks();
+      if(sharedSync!==client||currentUser?.id!==owner||activeChatId!==chat||!workspaceEditable())return;
+      const revision=workspaceView.revision,rows=projects.slice();
+      if(!rows.length){toast("Сначала создай проект.");return;}
+      if(preselected!==null&&!rows.some(p=>p.id===preselected)){toast("Проект больше недоступен.");return;}
+      openDialog("Прикрепить проект","Модель получит описание, заметки, инструкции и задачи выбранного проекта. В интернет-поиск попадёт только написанный тобой запрос.","Прикрепить",()=>{
+        if(sharedSync!==client||currentUser?.id!==owner||activeChatId!==chat||!workspaceEditable()||workspaceView.revision!==revision){toast("Проекты изменились. Выбери актуальную версию заново.");return false;}
+        const p=rows.find(p=>p.id===$("#chatProjectChoose")?.value);if(!p)return false;chatProject={id:p.id,name:p.name,revision,owner};renderProjectAttachment();return true;
+      },[{id:"chatProjectChoose",label:"Проект",value:preselected||rows[0].id,options:rows.map(p=>({value:p.id,label:p.name+(p.archived?" (архив)":"")}))}]);
+    }catch{toast("Не удалось подтвердить доступ к проектам.");}
+  }
+  async function showLinkedProjectChats(p){
+    const client=sharedSync,owner=currentUser?.id;if(!client||!workspaceEditable())return;
+    try{const rows=await client.projectChats(p.id);if(client!==sharedSync||owner!==currentUser?.id||!projects.some(x=>x.id===p.id))return;
+      if(!rows.length){openDialog("Чаты проекта","К этому проекту пока не привязаны чаты.","Закрыть",()=>{});return;}
+      openDialog("Чаты проекта","Открой связанную переписку. Исторический контекст сохраняет версию проекта на момент отправки.","Открыть",async()=>{
+        if(client!==sharedSync||owner!==currentUser?.id)return false;const id=$("#projectLinkedChat")?.value;if(!rows.some(c=>c.id===id))return false;await openSharedChat(id);return true;
+      },[{id:"projectLinkedChat",label:"Переписка",value:rows[0].id,options:rows.map(c=>({value:c.id,label:c.title}))}]);
+    }catch{toast("Связанные переписки пока недоступны.");}
+  }
+  function renderCanonicalProjectCard(card,container){
+    const s=card.snapshot,p=s.project,details=document.createElement("details");details.className="research-panel project-context-card";
+    const title=document.createElement("summary");title.textContent="Проект: "+p.name+" · сохранённая версия "+s.workspaceRevision;details.append(title);
+    for(const [label,value] of [["Описание",p.description],["Заметки",p.notes],["Инструкции",p.instructions]])if(value){const line=document.createElement("p");line.textContent=label+": "+value;details.append(line);}
+    for(const t of s.tasks){const line=document.createElement("p");line.textContent=(t.done?"✓ ":"○ ")+t.title+(t.deadline?" · "+t.deadline:"")+" · приоритет "+t.priority+(t.description?"\n"+t.description:"");details.append(line);}
+    container.append(details);
+  }
   const renderChat = () => {
+    renderProjectAttachment();
     const c=currentChat(); const box=$("#messages");box.innerHTML="";
     $("#welcomeCard").style.display=c&&c.messages.length?"none":"flex";
     $("#suggestions").style.display=c&&c.messages.length?"none":"grid";
@@ -211,7 +250,8 @@ function renderSidebarProfile(user) {
       const av=document.createElement("div");av.className="message-avatar";av.textContent=m.role==="user"?"D":"✳";
       const content=document.createElement("div");
 content.className="message-content";
-content.textContent=m.content ?? m.text ?? "";
+content.textContent=m.projectCard?.text ?? m.content ?? m.text ?? "";
+      if(m.projectCard)renderCanonicalProjectCard(m.projectCard,content);
       researchUI?.renderAnswer(m,content);
       if(m.role!=="user"){const small=document.createElement("small");small.textContent=m.model||modelName();content.appendChild(small);}
       attachmentsUI.renderSaved(m.attachments, content);
@@ -239,8 +279,9 @@ content.textContent=m.content ?? m.text ?? "";
     if(!['ready','empty'].includes(r.state))throw Error(r.state);
     if(!chats.includes(c)||c.revision!==r.revision)throw Error('Shared chat changed');
     Object.assign(c,r.chat,{messages:r.messages.map(m=>({...m,model:modelLabels[c.model]||c.model}))});
-    const [turn,batch]=await Promise.allSettled([sharedSync.pendingTurn(id),sharedSync.uploadForChat(id)]);
+    const [turn,batch,cards]=await Promise.allSettled([sharedSync.pendingTurn(id),sharedSync.uploadForChat(id),sharedSync.projectCards(id,r.messages)]);
     if(!chats.includes(c)||c.revision!==r.revision)throw Error('Shared chat changed');
+    if(cards.status==='fulfilled')c.messages=c.messages.map(m=>({...m,projectCard:cards.value.get(m.id)||null}));
     c.pendingTurn=turn.status==='fulfilled'&&turn.value.state!=='not_found'?turn.value:null;
     c.uploadBatch=batch.status==='fulfilled'&&batch.value.state!=='not_found'?batch.value:null;
     c.pendingUnavailable=turn.status==='rejected'||batch.status==='rejected';
@@ -248,7 +289,7 @@ content.textContent=m.content ?? m.text ?? "";
   }
   async function openSharedChat(id){
     if(!sharedSync){toast('Общая история недоступна.');return;}
-    chatSending=true;try{chatResearch.clear();await reloadSharedHistory();if(chats.find(c=>c.id===id)?.state==='deleting'){toast('Удаление продолжается.');return;}await applySharedDetail(id);}catch{toast('Не удалось открыть актуальную переписку. Обнови список.');}finally{chatSending=false;renderChat();}
+    chatSending=true;try{chatProject=null;chatResearch.clear();await reloadSharedHistory();if(chats.find(c=>c.id===id)?.state==='deleting'){toast('Удаление продолжается.');return;}await applySharedDetail(id);}catch{toast('Не удалось открыть актуальную переписку. Обнови список.');}finally{chatSending=false;renderChat();}
   }
   function showUnconfirmedSharedAnswer(text){
     if(typeof text!=='string'||!text.trim())return;
@@ -300,10 +341,12 @@ content.textContent=m.content ?? m.text ?? "";
   }
   async function sendSharedMessage(text,requestedFiles){
     if(!sharedSync){toast('Общая история недоступна.');return;}
-    const mode=chatResearch.mode();
+    const mode=chatResearch.mode(),project=chatProject;
+    if(project&&(project.owner!==currentUser?.id||!workspaceEditable()||workspaceView.revision!==project.revision)){toast('Проект изменился. Выбери актуальную версию заново.');return;}
+    if(project&&!confirm('Передать модели контекст проекта «'+project.name+'» (версия '+project.revision+')? В поиск, если он включён, попадёт только текст запроса.'))return;
     if(mode!=='off'&&!confirm('Запустить интернет-исследование? Поиск и ответ могут быть оплачены. В поиск отправляется текст запроса, содержимое вложений получает модель при подготовке ответа.'))return;
     const input=$('#messageInput'),button=$('#chatForm button[type="submit"]'),selected=$('#modelSelect').value;
-    chatSending=true;button.disabled=true;input.disabled=true;chatFiles.lock(true);chatResearch.lock(true);
+    chatSending=true;button.disabled=true;input.disabled=true;chatFiles.lock(true);chatResearch.lock(true);renderProjectAttachment();
     let uncertainAnswer=null,id=null;
     try{
       const files=requestedFiles?await chatFiles.preparedFiles():[];
@@ -318,30 +361,31 @@ content.textContent=m.content ?? m.text ?? "";
         if(files.length||batch.state==='ready'){
           const useExisting=batch.state==='ready'&&confirm('Использовать загруженные ранее файлы для исследования: '+(batch.items||[]).map(i=>i.name).join(', ')+'?');
           if(batch.state==='ready'&&!useExisting){await applySharedDetail(id);return;}
-          started=await sharedSync.sendFiles(id,c.revision,selected,text,files,{useExisting,researchMode:mode,confirmed:true});
+          started=await sharedSync.sendFiles(id,c.revision,selected,text,files,{useExisting,researchMode:mode,confirmed:true,project});
           if(started.preparedConfirmed)chatFiles.clear();
         }else{
           if(batch.state!=='not_found'){toast('Сначала завершите или отмените прежнюю загрузку.');await applySharedDetail(id);return;}
-          started=await sharedSync.prepareResearch(id,c.revision,selected,text,mode,true);
+          started=project?await sharedSync.sendProject(id,c.revision,selected,text,project,{researchMode:mode,confirmed:true}):await sharedSync.prepareResearch(id,c.revision,selected,text,mode,true);
         }
-        if(started.preparedConfirmed)input.value='';
+        if(started.preparedConfirmed){input.value='';chatProject=null;}
         if(started.researchId)r=await completeSharedResearch(id,started.request,started.researchId);else r=started;
       }else if(files.length||batch.state==='ready'){
         const useExisting=batch.state==='ready'&&confirm('Использовать загруженные ранее файлы: '+(batch.items||[]).map(i=>i.name).join(', ')+'?');
         if(batch.state==='ready'&&!useExisting){await applySharedDetail(id);return;}
-        r=await sharedSync.sendFiles(id,c.revision,selected,text,files,{useExisting});
+        r=await sharedSync.sendFiles(id,c.revision,selected,text,files,{useExisting,project,confirmed:project!==null});
         if(r.preparedConfirmed)chatFiles.clear();
       }else if(batch.state!=='not_found'){
         toast('Предыдущая загрузка не завершена. Выбери те же файлы или отмени её.');await applySharedDetail(id);return;
-      }else r=await sharedSync.send(id,c.revision,selected,text,'long');
-      if(r.preparedConfirmed||['prepared','claimed','unknown','settled','cancelled','reconcile'].includes(r.state))input.value='';
+      }else r=project?await sharedSync.sendProject(id,c.revision,selected,text,project,{confirmed:true}):await sharedSync.send(id,c.revision,selected,text,'long');
+      if(r.preparedConfirmed||['prepared','claimed','unknown','settled','cancelled','reconcile'].includes(r.state)){input.value='';chatProject=null;}
+      if(r.state==='workspace_conflict'){await loadProjectsAndTasks();toast('Проект изменился на другом устройстве. Выбери проект заново; сообщение не отправлено.');return;}
       if(r.state==='receipt_unconfirmed'&&r.content)uncertainAnswer=r.content;
       await refreshSharedChat(id);
       if(r.state!=='settled')toast(r.state==='unknown'||r.state==='claimed'||r.state==='receipt_unconfirmed'?'Ответ ещё не подтверждён сервером. Не отправляй запрос повторно.':r.state==='upload_pending'?'Загрузка ожидает подтверждения. Продолжи её или отмени.':r.state==='model_unavailable'?'Модель недоступна; сообщение сохранено.':'Запрос не завершён: проверь актуальную переписку.');
     }catch(error){if(id)try{await refreshSharedChat(id);}catch{}toast(error.message||'Общая история недоступна.');}
     finally{chatSending=false;button.disabled=false;input.disabled=false;chatFiles.lock(false);chatResearch.lock(false);input.focus();renderChat();if(uncertainAnswer)showUnconfirmedSharedAnswer(uncertainAnswer);}
   }
-const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;}chatResearch.clear();activeChatId=null;renderChat();renderHistory();go("chat");$("#messageInput").focus();};
+const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;}chatProject=null;chatResearch.clear();activeChatId=null;renderChat();renderHistory();go("chat");$("#messageInput").focus();};
   $("#newChat").addEventListener("click",newChat);
   $("#modelSelect").addEventListener("change", () => {
   const val = $("#modelSelect").value;
@@ -1482,6 +1526,8 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
         const actions=document.createElement("div");actions.className="workflow-actions";
         const add=(name,action,disabled=false)=>{const b=document.createElement("button");b.type="button";b.className="outline-btn";b.textContent=name;b.disabled=disabled;b.addEventListener("click",action);actions.append(b);};
         add("Задачи проекта",()=>{workspaceTaskFilter=p.id;go("tasks");renderTasks();});
+        add("Обсудить с ИИ",()=>{if(chatSending)return;newChat();void chooseChatProject(p.id);},!workspaceEditable()||chatSending);
+        add("Чаты проекта",()=>showLinkedProjectChats(p),!workspaceEditable()||chatSending);
         add("Добавить задачу",()=>workspaceTaskDialog(null,p.id),!workspaceEditable());
         add(p.archived?"Вернуть из архива":"Архивировать",()=>workspaceChange(workspaceView.revision,{action:"project_patch",id:p.id,patch:{archived:!p.archived}}),!workspaceEditable());
         add("Удалить",()=>{if(confirm("Удалить проект? Связанные задачи останутся в личном списке."))void workspaceChange(workspaceView.revision,{action:"project_delete",id:p.id,confirmed:true},"Проект удалён.");},!workspaceEditable());
@@ -1802,7 +1848,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
       const {createSharedHistoryClient}=await import('./shared-history-client.mjs');
       const {createNativeMultiClient}=await import('./shared-native-multi-client.mjs');
       const {createCanonicalWorkspaceClient}=await import('./shared-workspace-client.mjs');
-      sharedSync=await createSharedHistoryClient(supabase,{enabled:true,onInvalidate:()=>{resetComparison(true);workspaceClient=null;workspaceView=null;workspaceState='refresh_required';workspacePending=false;workspaceBusy=false;projects=[];tasks=[];if($('#appDialog').open)$('#appDialog').close();renderProjects();renderTasks();chats=[];activeChatId=null;sharedMultiRows=[];sharedMultiCaps=null;sharedMultiCatalog=[];nativeMultiState=null;currentMultiChatId=null;multiSending=false;multiOpening=false;multiFiles.clear();multiFiles.lock(false);multiResearch.lock(false);$('#multiMessageInput').disabled=false;$('#multiChatForm button[type="submit"]').disabled=false;$('#multiMessages').replaceChildren();$('#multiChatList').replaceChildren();renderHistory();renderChat();}});
+      sharedSync=await createSharedHistoryClient(supabase,{enabled:true,onInvalidate:()=>{resetComparison(true);chatProject=null;workspaceClient=null;workspaceView=null;workspaceState='refresh_required';workspacePending=false;workspaceBusy=false;projects=[];tasks=[];if($('#appDialog').open)$('#appDialog').close();renderProjects();renderTasks();chats=[];activeChatId=null;sharedMultiRows=[];sharedMultiCaps=null;sharedMultiCatalog=[];nativeMultiState=null;currentMultiChatId=null;multiSending=false;multiOpening=false;multiFiles.clear();multiFiles.lock(false);multiResearch.lock(false);$('#multiMessageInput').disabled=false;$('#multiChatForm button[type="submit"]').disabled=false;$('#multiMessages').replaceChildren();$('#multiChatList').replaceChildren();renderHistory();renderChat();}});
       sharedMulti=createNativeMultiClient(sharedSync.nativeMulti,{transport:sharedSync,owner:currentUser.id});
       try{workspaceClient=createCanonicalWorkspaceClient(sharedSync,{owner:currentUser.id});await loadProjectsAndTasks();}catch{workspaceState='refresh_required';renderProjects();renderTasks();}
       activeChatId=null;await reloadSharedHistory();await loadLatestMultiChat();return;

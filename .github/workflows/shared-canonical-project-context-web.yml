@@ -1,0 +1,13 @@
+name: Canonical project context web UI
+on:
+  push:
+    branches: ['work/127-canonical-project-context-web-20261229']
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --check app.js && node --check shared-history-client.mjs
+      - run: npm ci --ignore-scripts && node --test shared-history-client.test.mjs && npm test
