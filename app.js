@@ -25,7 +25,7 @@
   let chatSending = false;
   // Closed-build flag only; production default is unchanged. No fallback after selecting a shared route.
   const sharedRequested=window.RAVDIC_SHARED_SYNC_ENABLED===true;
-  let sharedSync=null,sharedMulti=null,nativeMultiState=null,sharedMultiRows=[];
+  let sharedSync=null,sharedMulti=null,nativeMultiState=null,sharedMultiRows=[],sharedMultiCaps=null,sharedMultiCatalog=[];
   const pageNames = {chat:"Чат", compare:"Несколько ИИ", multi:"Мульти-ИИ", projects:"Проекты", tasks:"Задачи", models:"Модели"};
     const read = (key, fallback) => {
     try {
@@ -930,7 +930,12 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     );
 
     if (!confirmed) return;
-    if(sharedRequested){if(sharedMultiRows.some(x=>x.legacy)){toast('Сначала подключи старые диалоги к общей истории.');return;}try{const ids=[...new Set(sharedMultiRows.map(x=>x.chat_id))];if(ids.length)await sharedMulti.remove(ids,true);nativeMultiState=null;currentMultiChatId=null;$('#multiMessages').replaceChildren();await loadSharedMultiList();toast('Диалоги удалены.');}catch{toast('Удаление не подтверждено; проверь незавершённые раунды.');}return;}
+    if(sharedRequested){if(sharedMultiRows.some(x=>x.legacy)){toast('Сначала подключи старые диалоги к общей истории.');return;}
+      const client=sharedMulti,owner=currentUser.id;multiSending=true;
+      try{const ids=[...new Set(sharedMultiRows.filter(x=>!x.pendingOnly).map(x=>x.chat_id))];if(ids.length)await client.remove(ids,true);if(sharedMulti!==client||currentUser?.id!==owner)return;nativeMultiState=null;currentMultiChatId=null;multiFiles.clear();$('#multiMessages').replaceChildren();toast(sharedMultiRows.some(x=>x.pendingOnly)?'Диалоги удалены. Незавершённые загрузки можно отменить отдельно.':'Диалоги удалены.');}
+      catch(error){if(sharedMulti===client&&currentUser?.id===owner)toast(error.message||'Удаление не подтверждено; проверь незавершённые раунды.');}
+      finally{if(sharedMulti===client&&currentUser?.id===owner){multiSending=false;await loadSharedMultiList();}}
+      return;}
 
     try { await attachmentsUI.removeAllChatFiles(currentUser.id, "multi", "multi_ai_chats"); }
     catch (error) { toast(error.message); return; }
@@ -968,7 +973,9 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
   $("#newMultiChatBtn").addEventListener("click", () => {
     if (multiSending || multiOpening) { toast("Дождись завершения текущего действия."); return; }
     multiResearch.clear();
-    nativeMultiState=null;currentMultiChatId = null;if(sharedRequested)multiControlsPanel();
+    if(sharedRequested&&multiFiles.count()&&!confirm('Сбросить локально выбранные файлы при переходе в новый диалог?'))return;
+    if(sharedRequested)multiFiles.clear();
+    nativeMultiState=null;currentMultiChatId = null;if(sharedRequested){multiControlsPanel();nativePreviousToggle().checked=true;}
     $("#multiRunStatus").textContent = "Новый диалог. Выбери участников и отправь задачу.";
 
     const box = $("#multiMessages");
@@ -985,6 +992,23 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     $("#multiMessageInput").focus();
   });
 
+  function nativePreviousToggle(){
+    let input=$('#multiSharePrevious');if(input)return input;
+    const label=document.createElement('label');label.className='multi-auto-mode';
+    input=document.createElement('input');input.type='checkbox';input.id='multiSharePrevious';input.checked=true;
+    const title=document.createElement('span');title.textContent='Учитывать прошлые сообщения и файлы';
+    label.append(input,title);$('.multi-participants',$('#page-multi')).append(label);return input;
+  }
+  const nativeStableModel=key=>({chatgpt:'gpt-6-sol',deepseek:'deepseek-v4-1-flash',gemini:'gemini-3-7-flash'}[key]||key);
+  function selectNativeModels(modelIds){const selected=new Set(modelIds);$$('input[name="multiModel"]').forEach(input=>input.checked=!input.disabled&&selected.has(nativeStableModel(input.value)));}
+  function renderNativeCatalog(catalog){
+    if(!Array.isArray(catalog)||!catalog.length)return;
+    const selected=$$('input[name="multiModel"]:checked').map(i=>nativeStableModel(i.value)),container=$('.multi-participant-options',$('#page-multi'));
+    if(!container)return;
+    container.replaceChildren();for(const m of catalog){const label=document.createElement('label'),input=document.createElement('input'),name=document.createElement('span');input.type='checkbox';input.name='multiModel';input.value=m.id;input.disabled=!m.available;input.checked=m.available&&selected.includes(m.id);name.textContent=m.name+(m.available?'':' · недоступна');label.append(input,name);container.appendChild(label);}
+    const heading=$('.multi-participants-heading span',$('#page-multi'));if(heading)heading.textContent='Порядок обсуждения — по списку';
+    nativePreviousToggle();
+  }
   function multiControlsPanel(){
     let el=$('#sharedMultiControls');if(!el){el=document.createElement('div');el.id='sharedMultiControls';$('#multiRunStatus').after(el);}el.replaceChildren();return el;
   }
@@ -993,9 +1017,9 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     const panel=multiControlsPanel();if(!round)return;
     const status=round.status,active=['ready','claimed','settlement_unknown','stopped','receipt_unconfirmed'].includes(status);
     $('#multiRunStatus').textContent=status==='completed'?'Обсуждение завершено. История сохранена на сервере.':status==='receipt_unconfirmed'?'Создание раунда не подтверждено. Проверь состояние, не отправляй заново.':status==='settlement_unknown'?'Результат участника не подтверждён. Автоповтор отключён.':'Состояние раунда: '+status;
-    if(active)nativeControlButton(panel,'Проверить состояние',async()=>{if(multiSending)return;try{const r=await sharedMulti.status(round.id);nativeMultiState.round=r;renderNativeRound(r);await refreshNativeMessages();}catch{toast('Сервер не подтвердил состояние.');}},multiSending);
+    if(active)nativeControlButton(panel,'Проверить состояние',async()=>{if(multiSending)return;try{const client=sharedMulti,current=nativeMultiState,r=await client.status(round.id);if(sharedMulti!==client||nativeMultiState!==current)return;current.round=r;if(current.awaitingRich&&r.attachments?.length){current.awaitingRich=false;multiFiles.clear();$('#multiMessageInput').value='';}renderNativeRound(r);await refreshNativeMessages();}catch{toast('Сервер не подтвердил состояние.');}},multiSending);
     if(status==='ready')nativeControlButton(panel,'Продолжить',()=>executeNativeMulti({...round,interrupted:false}),multiSending);
-    if(status==='ready'||status==='claimed')nativeControlButton(panel,'Остановить',async()=>{try{const r=await sharedMulti.control(round,'stop');nativeMultiState.round=r;renderNativeRound(r);}catch{toast('Остановка не подтверждена.');}});
+    if(status==='ready'||status==='claimed')nativeControlButton(panel,'Остановить',async()=>{const client=sharedMulti,current=nativeMultiState;try{const r=await client.control(round,'stop');if(sharedMulti!==client||nativeMultiState!==current)return;current.round=r;renderNativeRound(r);}catch{if(sharedMulti===client&&nativeMultiState===current)toast('Остановка не подтверждена.');}});
     if(round.canResume)nativeControlButton(panel,'Возобновить',()=>nativeAction(round,'resume'),multiSending);
     if(round.canRetry)nativeControlButton(panel,'Повторить участника',()=>nativeAction(round,'retry'),multiSending);
     if(round.canSkip)nativeControlButton(panel,'Пропустить участника',()=>nativeAction(round,'skip'),multiSending);
@@ -1003,51 +1027,127 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
   }
   async function nativeAction(round,action){
     if(multiSending)return;const confirmed=['retry','reconcile'].includes(action)?confirm(action==='retry'?'Запустить новый платный ответ участника?':'Пропустить неподтверждённый ответ и продолжить?'):true;if(!confirmed)return;
-    try{const r=await sharedMulti.control(round,action,confirmed);nativeMultiState.round=r;if(r.status==='ready')await executeNativeMulti(r);else{renderNativeRound(r);await refreshNativeMessages();}}catch{toast('Сервер не подтвердил изменение раунда.');}
+    const client=sharedMulti,current=nativeMultiState;multiSending=true;let next=null;
+    try{const r=await client.control(round,action,confirmed);if(sharedMulti!==client||nativeMultiState!==current)return;current.round=r;if(r.status==='ready')next=r;else{renderNativeRound(r);await refreshNativeMessages();}}
+    catch{if(sharedMulti===client&&nativeMultiState===current)toast('Сервер не подтвердил изменение раунда.');}
+    finally{if(sharedMulti===client&&nativeMultiState===current){multiSending=false;renderNativeRound(current.round);}}
+    if(next&&sharedMulti===client&&nativeMultiState===current)await executeNativeMulti(next);
   }
   function showNativeMessages(messages){
-    const box=$('#multiMessages');box.replaceChildren();for(const m of messages)addMultiMessage(m.speaker||(m.role==='user'?'Ты':m.participant_id),m.content,m.role==='user'?'user':'assistant',[],m);
+    const box=$('#multiMessages');box.replaceChildren();for(const m of messages)addMultiMessage(m.speaker||(m.role==='user'?'Ты':m.participant_id),m.content,m.role==='user'?'user':'assistant',m.attachments||[],m);
   }
   async function refreshNativeMessages(){const current=nativeMultiState;if(!current||current.legacy)return;const rows=await sharedMulti.restoreAll(current.chatId,current.branchId);if(nativeMultiState!==current)return;showNativeMessages(rows);}
+  async function cancelNativePending(batch){
+    if(multiSending||multiOpening||!confirm('Отменить эту загрузку и удалить уже подтверждённые файлы?'))return;
+    const client=sharedMulti,owner=currentUser?.id;if(!client||!owner)return;
+    multiSending=true;
+    try{await client.cancelUpload(batch.chatId,batch.batch,true);if(sharedMulti!==client||currentUser?.id!==owner)return;
+      if(nativeMultiState?.pending?.batch===batch.batch){nativeMultiState.pending=null;multiFiles.clear();multiControlsPanel();$('#multiRunStatus').textContent='Загрузка отменена.';}
+      await loadSharedMultiList();toast('Загрузка отменена.');
+    }catch(error){if(sharedMulti===client&&currentUser?.id===owner)toast(error.message||'Отмена не подтверждена.');}
+    finally{if(sharedMulti===client&&currentUser?.id===owner){multiSending=false;await loadSharedMultiList();}}
+  }
+  function renderNativePending(batch){
+    const panel=multiControlsPanel();
+    $('#multiRunStatus').textContent=batch.state==='ready'?'Файлы загружены на сервер. Подтверди использование в следующем запросе.':batch.state==='cancelling'?'Отмена загрузки ещё проверяется.':'Незавершённая загрузка. Выбери те же файлы для продолжения или отмени загрузку.';
+    const names=(batch.items||[]).map(i=>i.name).join(', ');if(names){const p=document.createElement('p');p.textContent='Файлы: '+names;panel.appendChild(p);}
+    nativeControlButton(panel,'Отменить загрузку',()=>cancelNativePending(batch),multiSending);
+  }
   async function loadSharedMultiList(){
-    if(!sharedMulti||!currentUser)return;const owner=currentUser.id,list=$('#multiChatList');
+    if(!sharedMulti||!currentUser)return;const client=sharedMulti,owner=currentUser.id,list=$('#multiChatList');
     try{
-      await sharedMulti.capabilities();const [native,legacy]=await Promise.all([sharedMulti.listAll(),supabase.from('multi_ai_chats').select('id,title,updated_at,selected_models,sequential_mode').eq('user_id',owner).order('updated_at',{ascending:false})]);
-      if(currentUser?.id!==owner||!sharedSync)return;if(legacy.error)throw Error('Legacy history unavailable');
-      const nativeIds=new Set(native.map(x=>x.chat_id));sharedMultiRows=[...native,...(legacy.data||[]).filter(x=>!nativeIds.has(x.id)).map(x=>({...x,chat_id:x.id,legacy:true}))];list.replaceChildren();
-      for(const row of sharedMultiRows){const el=document.createElement('div');el.className='multi-chat-row';nativeControlButton(el,(row.title||'Новый диалог')+(row.legacy?' · старая история':''),()=>openSharedMulti(row),multiSending);if(row.legacy)nativeControlButton(el,'Подключить',()=>bindSharedMulti(row),multiSending);else{nativeControlButton(el,'Название',async()=>{const title=prompt('Новое название',row.title||'');if(!title?.trim())return;try{await sharedMulti.rename(row.chat_id,title.trim().slice(0,120));await loadSharedMultiList();}catch{toast('Название не изменено.');}},multiSending);nativeControlButton(el,'×',async()=>{if(!confirm('Удалить диалог с сервера?'))return;try{await sharedMulti.remove([row.chat_id],true);if(currentMultiChatId===row.chat_id){currentMultiChatId=null;nativeMultiState=null;$('#multiMessages').replaceChildren();multiControlsPanel();}await loadSharedMultiList();toast('Диалог удалён.');}catch{toast('Удаление не подтверждено; проверь текущий раунд.');}},multiSending);}list.appendChild(el);}
+      const caps=await client.capabilities();
+      const [native,legacy,pending,catalog]=await Promise.all([client.listAll(),supabase.from('multi_ai_chats').select('id,title,updated_at,selected_models,sequential_mode').eq('user_id',owner).order('updated_at',{ascending:false}),client.pendingUploads(),client.models().catch(()=>null)]);
+      if(currentUser?.id!==owner||sharedMulti!==client||!sharedSync)return;if(legacy.error)throw Error('Legacy history unavailable');
+      sharedMultiCaps=caps;if(catalog){sharedMultiCatalog=catalog;renderNativeCatalog(catalog);}
+      const nativeIds=new Set(native.map(x=>x.chat_id)),keys=new Set(native.map(x=>x.chat_id+':'+x.branch_id));
+      sharedMultiRows=[...native.map(row=>({...row,pending:pending.find(b=>b.chatId===row.chat_id&&b.branchId===row.branch_id)||null})),...(legacy.data||[]).filter(x=>!nativeIds.has(x.id)).map(x=>({...x,chat_id:x.id,legacy:true})),...pending.filter(b=>!keys.has(b.chatId+':'+b.branchId)).map(b=>({chat_id:b.chatId,branch_id:b.branchId,title:'Незавершённая загрузка',pending:b,pendingOnly:true,participants:b.modelIds.map(modelId=>({modelId}))}))];
+      list.replaceChildren();
+      for(const row of sharedMultiRows){
+        const el=document.createElement('div');el.className='multi-chat-row';
+        nativeControlButton(el,(row.title||'Новый диалог')+(row.legacy?' · старая история':row.pending&&!row.pendingOnly?' · загрузка':''),()=>openSharedMulti(row),multiSending);
+        if(row.legacy)nativeControlButton(el,'Подключить',()=>bindSharedMulti(row),multiSending);
+        else if(row.pendingOnly)nativeControlButton(el,'Отменить загрузку',()=>cancelNativePending(row.pending),multiSending);
+        else{
+          if(row.pending)nativeControlButton(el,'Отменить загрузку',()=>cancelNativePending(row.pending),multiSending);
+          nativeControlButton(el,'Название',async()=>{if(multiSending)return;const title=prompt('Новое название',row.title||'');if(!title?.trim())return;try{await client.rename(row.chat_id,title.trim().slice(0,120));await loadSharedMultiList();}catch{toast('Название не изменено.');}},multiSending);
+          nativeControlButton(el,'×',async()=>{if(multiSending||!confirm('Удалить диалог и его файлы с сервера?'))return;multiSending=true;
+            try{await client.remove([row.chat_id],true);if(sharedMulti!==client||currentUser?.id!==owner)return;if(currentMultiChatId===row.chat_id){currentMultiChatId=null;nativeMultiState=null;multiFiles.clear();$('#multiMessages').replaceChildren();multiControlsPanel();}toast('Диалог удалён.');}
+            catch(error){if(sharedMulti===client&&currentUser?.id===owner)toast(error.message||'Удаление не подтверждено; проверь текущий раунд.');}
+            finally{if(sharedMulti===client&&currentUser?.id===owner){multiSending=false;await loadSharedMultiList();}}
+          },multiSending);
+        }list.appendChild(el);
+      }
       if(!sharedMultiRows.length)list.textContent='Пока нет сохранённых диалогов.';
-    }catch{list.textContent='Общий список Мульти-ИИ не подтверждён сервером.';}
+    }catch{if(sharedMulti===client&&currentUser?.id===owner)list.textContent='Общий список Мульти-ИИ не подтверждён сервером.';}
   }
   async function bindSharedMulti(row){
     if(multiSending||multiOpening||!confirm('Подключить этот старый текстовый диалог к общей истории приложения без копирования сообщений?'))return false;
     try{const r=await sharedSync.bindMulti(row.chat_id,true);if(r.state!=='active'){toast('Этот диалог требует отдельной сверки. Исходная история сохранена.');return false;}await loadSharedMultiList();const mapped=sharedMultiRows.find(x=>!x.legacy&&x.chat_id===r.chatId&&x.branch_id===r.branchId);if(mapped)await openSharedMulti(mapped);return !!mapped;}catch{toast('Подключение не подтверждено.');return false;}
   }
   async function openSharedMulti(row){
-    if(multiSending||multiOpening||!currentUser)return;multiOpening=true;multiResearch.clear();const owner=currentUser.id;
+    if(multiSending||multiOpening||!currentUser)return;
+    const switched=currentMultiChatId!==row.chat_id;
+    if(switched&&multiFiles.count()&&!confirm('Сбросить локально выбранные вложения при открытии другого диалога?'))return;
+    if(switched)multiFiles.clear();multiOpening=true;multiResearch.clear();const client=sharedMulti,owner=currentUser.id;
     try{
-      if(row.legacy){await sharedMulti.capabilities();const r=await supabase.from('multi_ai_messages').select('id,role,model_key,speaker,content,created_at,attachments,research_job_id,citations').eq('chat_id',row.chat_id).order('created_at',{ascending:true});if(r.error||currentUser?.id!==owner)throw Error('Legacy history unavailable');await sharedMulti.capabilities();currentMultiChatId=row.chat_id;nativeMultiState={legacy:true,chatId:row.chat_id,row};const box=$('#multiMessages');box.replaceChildren();for(const m of r.data||[])addMultiMessage(m.speaker,m.content,m.role,m.attachments,m);const panel=multiControlsPanel();nativeControlButton(panel,'Подключить к общей истории',()=>bindSharedMulti(row));$('#multiRunStatus').textContent='Старая история сохранена. Для продолжения подключи её к общему серверному маршруту.';return;}
-      currentMultiChatId=row.chat_id;nativeMultiState={chatId:row.chat_id,branchId:row.branch_id,round:null};
-      const {legacyMultiIds}=await import('./shared-native-multi-client.mjs');const selected=row.participants.map(p=>p.modelId);
-      $$('input[name="multiModel"]').forEach(input=>input.checked=selected.includes(legacyMultiIds[input.value]));
-      await refreshNativeMessages();if(row.round_id){const round=await sharedMulti.status(row.round_id);if(currentUser?.id!==owner)return;nativeMultiState.round=round;$("#multiAutoMode").checked=round.discussionMode!=='independent';renderNativeRound(round);}else{multiControlsPanel();$("#multiAutoMode").checked=true;$("#multiRunStatus").textContent='История доступна. Можно начать общий раунд.';}
-    }catch{toast('Не удалось открыть серверную историю Мульти-ИИ.');}finally{multiOpening=false;}
+      if(row.legacy){await client.capabilities();const r=await supabase.from('multi_ai_messages').select('id,role,model_key,speaker,content,created_at,attachments,research_job_id,citations').eq('chat_id',row.chat_id).order('created_at',{ascending:true});if(r.error||currentUser?.id!==owner||sharedMulti!==client)throw Error('Legacy history unavailable');await client.capabilities();if(currentUser?.id!==owner||sharedMulti!==client)return;currentMultiChatId=row.chat_id;nativeMultiState={legacy:true,chatId:row.chat_id,row};const box=$('#multiMessages');box.replaceChildren();for(const m of r.data||[])addMultiMessage(m.speaker,m.content,m.role,m.attachments,m);const panel=multiControlsPanel();nativeControlButton(panel,'Подключить к общей истории',()=>bindSharedMulti(row));$('#multiRunStatus').textContent='Старая история сохранена. Для продолжения подключи её к общему серверному маршруту.';return;}
+      currentMultiChatId=row.chat_id;const current={chatId:row.chat_id,branchId:row.branch_id,round:null,pending:row.pending||null,pendingOnly:row.pendingOnly===true};nativeMultiState=current;
+      selectNativeModels(current.pending?.modelIds?.length?current.pending.modelIds:row.participants.map(p=>p.modelId));
+      nativePreviousToggle().checked=row.share_previous!==false;
+      if(row.pendingOnly){$('#multiMessages').replaceChildren();renderNativePending(row.pending);return;}
+      await refreshNativeMessages();if(sharedMulti!==client||currentUser?.id!==owner||nativeMultiState!==current)return;
+      if(row.round_id){const round=await client.status(row.round_id);if(sharedMulti!==client||currentUser?.id!==owner||nativeMultiState!==current)return;current.round=round;$("#multiAutoMode").checked=round.discussionMode!=='independent';renderNativeRound(round);}
+      else{multiControlsPanel();$("#multiAutoMode").checked=true;$('#multiRunStatus').textContent='История доступна. Можно начать общий раунд.';}
+      if(current.pending&&(!current.round||current.round.status==='completed'))renderNativePending(current.pending);
+    }catch{if(sharedMulti===client&&currentUser?.id===owner)toast('Не удалось открыть серверную историю Мульти-ИИ.');}finally{if(sharedMulti===client&&currentUser?.id===owner)multiOpening=false;}
   }
   async function executeNativeMulti(round){
-    if(multiSending)return;multiSending=true;const input=$('#multiMessageInput'),button=$('#multiChatForm button[type="submit"]');input.disabled=true;button.disabled=true;multiFiles.lock(true);multiResearch.lock(true);
-    try{nativeMultiState.round=round;renderNativeRound(round);const result=await sharedMulti.run(round,async r=>{nativeMultiState.round=r;renderNativeRound(r);await refreshNativeMessages();});nativeMultiState.round=result;await refreshNativeMessages();}
-    catch{toast('Раунд не подтверждён. Проверь состояние, не отправляй заново.');}
-    finally{multiSending=false;input.disabled=false;button.disabled=false;multiFiles.lock(false);multiResearch.lock(false);await loadSharedMultiList();renderNativeRound(nativeMultiState?.round);}
+    if(multiSending||!nativeMultiState||!currentUser)return;
+    const client=sharedMulti,owner=currentUser.id,current=nativeMultiState,isCurrent=()=>sharedMulti===client&&currentUser?.id===owner&&nativeMultiState===current;
+    multiSending=true;const input=$('#multiMessageInput'),button=$('#multiChatForm button[type="submit"]');input.disabled=true;button.disabled=true;multiFiles.lock(true);multiResearch.lock(true);
+    try{current.round=round;renderNativeRound(round);const result=await client.run(round,async r=>{if(!isCurrent())throw Error('Account changed');current.round=r;renderNativeRound(r);await refreshNativeMessages();});if(!isCurrent())return;current.round=result;await refreshNativeMessages();}
+    catch{if(isCurrent())toast('Раунд не подтверждён. Проверь состояние, не отправляй заново.');}
+    finally{if(isCurrent()){multiSending=false;input.disabled=false;button.disabled=false;multiFiles.lock(false);multiResearch.lock(false);await loadSharedMultiList();if(isCurrent())renderNativeRound(current.round);}}
   }
   async function sendSharedMulti(prompt,models,sequential,requestedFiles){
-    if(!sharedMulti||requestedFiles||multiResearch.mode()!=='off'){toast('В закрытой проверке Мульти-ИИ пока доступен общий текстовый раунд.');return;}
+    if(!sharedMulti||multiSending||multiOpening)return;
+    if(multiResearch.mode()!=='off'){toast('Интернет-исследование в новом Мульти-ИИ пока не подключено.');return;}
     if(nativeMultiState?.legacy){if(!await bindSharedMulti(nativeMultiState.row))return;}
     if(nativeMultiState?.round&&['ready','claimed','stopped','settlement_unknown','receipt_unconfirmed'].includes(nativeMultiState.round.status)){toast('Сначала продолжи или проверь прежний раунд.');return;}
-    try{const {multiParticipants}=await import('./shared-native-multi-client.mjs'),participants=multiParticipants(models);
-      const round=await sharedMulti.start({...(nativeMultiState&&!nativeMultiState.legacy?{chatId:nativeMultiState.chatId,branchId:nativeMultiState.branchId}:{}),prompt,participants,sequential,sharePreviousRounds:true});
-      currentMultiChatId=round.chatId;nativeMultiState={chatId:round.chatId,branchId:round.branchId,round};$('#multiMessageInput').value='';
-      if(round.interrupted){renderNativeRound(round);await loadSharedMultiList();return;}await executeNativeMulti(round);
-    }catch(error){toast(error.message||'Раунд не подтверждён.');}
+    const client=sharedMulti,owner=currentUser?.id;if(!client||!owner)return;
+    const previous=nativeMultiState,prior=nativePreviousToggle().checked,isOwner=()=>sharedMulti===client&&currentUser?.id===owner;
+    const input=$('#multiMessageInput'),button=$('#multiChatForm button[type="submit"]');multiSending=true;input.disabled=true;button.disabled=true;multiFiles.lock(true);multiResearch.lock(true);
+    let next=null;
+    try{
+      const participants=client.participants(models);
+      let pending=previous?.pending||null;
+      if(previous&&!previous.legacy)pending=await client.uploadForBranch(previous.chatId,previous.branchId);
+      if(!isOwner())return;
+      if(pending?.state==='not_found')pending=null;
+      const rich=requestedFiles||!!pending;
+      if(rich&&!sharedMultiCaps?.richAttachments){toast('Загрузка вложений Мульти-ИИ пока недоступна. Сохрани или отмени старую загрузку.');return;}
+      if(pending?.state==='cancelling'){renderNativePending(pending);return;}
+      const files=requestedFiles?await multiFiles.preparedFiles():[];
+      if(!isOwner())return;
+      if(requestedFiles&&!files.length)throw Error('Файлы не подготовлены. Выбери их снова.');
+      if(pending?.state==='prepared'&&!files.length){renderNativePending(pending);return;}
+      const useExisting=pending?.state==='ready'&&confirm('Использовать загруженные ранее файлы: '+(pending.items||[]).map(i=>i.name).join(', ')+'?');
+      if(pending?.state==='ready'&&!useExisting){renderNativePending(pending);return;}
+      const args={...(previous&&!previous.legacy?{chatId:previous.chatId,branchId:previous.branchId}:{}),...(pending?.roundId?{roundId:pending.roundId}:{}),prompt,participants,sequential,sharePreviousRounds:prior};
+      const round=rich?await client.startWithFiles({...args,files,useExisting}):await client.start(args);
+      if(!isOwner())return;
+      if(round.uploadPending){
+        const b=round.batch;if(b?.batch){currentMultiChatId=round.chatId;nativeMultiState={chatId:round.chatId,branchId:round.branchId,round:previous?.round||null,pending:b,pendingOnly:!previous||previous.pendingOnly===true};renderNativePending(b);}
+        else toast('Загрузка не подтверждена. Проверь выбранные файлы и модели.');
+        await loadSharedMultiList();return;
+      }
+      currentMultiChatId=round.chatId;nativeMultiState={chatId:round.chatId,branchId:round.branchId,round,pending:null,awaitingRich:rich&&!round.preparedConfirmed};
+      if(!rich||round.preparedConfirmed){input.value='';if(rich)multiFiles.clear();}
+      if(round.interrupted){renderNativeRound(round);await loadSharedMultiList();return;}next=round;
+    }catch(error){if(isOwner())toast(error.message||'Раунд не подтверждён.');}
+    finally{if(isOwner()){multiSending=false;input.disabled=false;button.disabled=false;multiFiles.lock(false);multiResearch.lock(false);if(!next){await loadSharedMultiList();if(isOwner()){if(nativeMultiState?.pending)renderNativePending(nativeMultiState.pending);else if(nativeMultiState?.round)renderNativeRound(nativeMultiState.round);}}}}
+    if(next&&isOwner())await executeNativeMulti(next);
   }
 
   // Generate one reply per participant; a provider failure never discards other replies.
@@ -1567,8 +1667,8 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     if(sharedRequested){
       const {createSharedHistoryClient}=await import('./shared-history-client.mjs');
       const {createNativeMultiClient}=await import('./shared-native-multi-client.mjs');
-      sharedSync=await createSharedHistoryClient(supabase,{enabled:true,onInvalidate:()=>{chats=[];activeChatId=null;sharedMultiRows=[];nativeMultiState=null;currentMultiChatId=null;$('#multiMessages').replaceChildren();$('#multiChatList').replaceChildren();renderHistory();renderChat();}});
-      sharedMulti=createNativeMultiClient(sharedSync.nativeMulti);activeChatId=null;await reloadSharedHistory();await loadLatestMultiChat();return;
+      sharedSync=await createSharedHistoryClient(supabase,{enabled:true,onInvalidate:()=>{chats=[];activeChatId=null;sharedMultiRows=[];sharedMultiCaps=null;sharedMultiCatalog=[];nativeMultiState=null;currentMultiChatId=null;multiSending=false;multiOpening=false;multiFiles.clear();multiFiles.lock(false);multiResearch.lock(false);$('#multiMessageInput').disabled=false;$('#multiChatForm button[type="submit"]').disabled=false;$('#multiMessages').replaceChildren();$('#multiChatList').replaceChildren();renderHistory();renderChat();}});
+      sharedMulti=createNativeMultiClient(sharedSync.nativeMulti,{transport:sharedSync,owner:currentUser.id});activeChatId=null;await reloadSharedHistory();await loadLatestMultiChat();return;
     }
     await loadLatestMultiChat();
     
