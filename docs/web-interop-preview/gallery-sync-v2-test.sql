@@ -50,7 +50,7 @@ SET ROLE authenticated;
 DO $f$ DECLARE a uuid:='11111111-1111-4111-8111-111111111111';r jsonb;BEGIN
  r:=public.ai_gallery_list_v2(a);IF r->>'state'<>'ok' OR r->'rows'->0->'reportedProviderCost' IS DISTINCT FROM 'null'::jsonb OR r->'rows'->0->'userChargeMinor' IS DISTINCT FROM 'null'::jsonb THEN RAISE EXCEPTION 'cost leak %',r;END IF;
  r:=public.ai_gallery_eligible_v2(a,2);IF r->'items'->0->>'taskId'<>'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa3' OR r->'items'->0->>'index'<>'0' OR r->'items'->1->>'taskId'<>'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2' OR r->'items'->1->>'index'<>'1' OR r->'items'->1->>'state'<>'pending_import' OR r::text LIKE '%https:%' OR r::text LIKE '%PRIVATE_PROMPT%' OR r::text LIKE '%FOREIGN%' OR r::text LIKE '%private-key%' THEN RAISE EXCEPTION 'eligible %',r;END IF;
- PERFORM set_config('fixture.next_gallery',r->'next'::text,false);
+ PERFORM set_config('fixture.next_gallery',(r->'next')::text,false);
  BEGIN PERFORM public.ai_gallery_eligible_v2(a,2,'2026-12-29T12:00:00Z','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1',0);RAISE EXCEPTION 'foreign cursor';EXCEPTION WHEN invalid_parameter_value THEN NULL;END;
  BEGIN PERFORM public.ai_gallery_eligible_v2('22222222-2222-4222-8222-222222222222');RAISE EXCEPTION 'foreign owner';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
  r:=public.ai_gallery_archive_status_v2(a,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2');IF r->>'state'<>'cleanup_required' OR jsonb_array_length(r->'items')<>2 THEN RAISE EXCEPTION 'archive status %',r;END IF;
