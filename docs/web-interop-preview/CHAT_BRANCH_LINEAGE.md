@@ -1,0 +1,3 @@
+# Ordinary chat branch lineage candidate
+
+Explicit root snapshot uses exact proven canonical chat messages. Each branch owns only suffix membership and an inherited parent prefix cut at a stable message identifier, bounded depth and page size. No copying or duplication of attachments. Private paths enforce owner and message hash; old linear dispatch is fenced permanently once root is registered, even if branch rollout flag disabled. Public branch RPCs remain ungranted, branch dispatch is not implemented, no production rollout or real provider calls. Future work: branch-specific prepare/claim/settlement, selected branch context and per-branch memory, exact whole-chat deletion and client UI.
