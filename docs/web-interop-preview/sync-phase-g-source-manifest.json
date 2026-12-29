@@ -1,0 +1,42 @@
+[
+  {
+    "file": "shared-multi-bridge-candidate.sql",
+    "blob": "071967edae582ec4fc0f17e0986547e04a456118",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-multi-bridge-read-candidate.sql",
+    "blob": "3c6c0801d52fd6e46367485aad026ffddd668656",
+    "end": "none"
+  },
+  {
+    "file": "shared-native-multi-attachment-proof-candidate.sql",
+    "blob": "f0c9b90ae296c1052e0bb12cdd627ca9a2a55984",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-native-multi-upload-ticket-candidate.sql",
+    "blob": "750b50fedacaf93c7504f3a544dc00e2c96a11f8",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-native-multi-attachment-bind-candidate.sql",
+    "blob": "ff3f41c5a9d255c698b081dfe2f80a7926f3b01e",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-native-multi-attachment-cleanup-candidate.sql",
+    "blob": "d6430ae0e9404b1e951a19474e13fcad47565338",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-native-multi-rich-history-candidate.sql",
+    "blob": "814f71448a3f8d593300f0173fd8caf4dcee5e5b",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-native-multi-rich-recovery-candidate.sql",
+    "blob": "635ad45595fd9c7c3b292150e35d5fc8baa0f3dd",
+    "end": "COMMIT"
+  }
+]
