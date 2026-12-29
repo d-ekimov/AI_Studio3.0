@@ -24,7 +24,7 @@ END $f$;
 RESET ROLE;
 SET ROLE authenticated;
 DO $f$ BEGIN
- BEGIN PERFORM public.multi_041_research_step_v3('11111111-1111-4111-8111-111111111111','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa81','aal2','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaab055',current_setting('fixture.native_file_research_job')::uuid);RAISE EXCEPTION 'direct client worker';EXCEPTION WHEN insufficient_privilege THEN NULL;END IF;
+ BEGIN PERFORM public.multi_041_research_step_v3('11111111-1111-4111-8111-111111111111','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa81','aal2','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaab055',current_setting('fixture.native_file_research_job')::uuid);RAISE EXCEPTION 'direct client worker';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
 END $f$;
 RESET ROLE;
 DO $f$ BEGIN
