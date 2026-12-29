@@ -36,3 +36,38 @@ export async function saveBranchMemory(client,chat,branch,action,options,request
  if(exact(r,["state","revision"])&&["conflict","turn_pending","request_conflict","lineage_unverified","capacity"].includes(r.state)&&int(r.revision,1,Number.MAX_SAFE_INTEGER))return r.state;
  if(exact(r,["state"])&&["disabled","invalid","not_found"].includes(r.state))return r.state;fail();
 }
+
+export async function branchCapability(client,chat){const x=await client.chatBranchCapability(chat.id);if(exact(x,["state"])&&x.state==="disabled")return null;
+ if(!exact(x,["state","revision","registered","createReady","dispatchReady","memoryReady"])||x.state!=="ok"||x.revision!==chat.revision||["registered","createReady","dispatchReady","memoryReady"].some(k=>typeof x[k]!=="boolean")||x.createReady!==x.dispatchReady)fail();return Object.freeze({...x});
+}
+const readyState=new Set(["prepared","claimed","unknown","reconcile","settled","cancelled"]);
+export async function branchPending(client,chat,branch){const x=await client.chatBranchPending(chat.id,branch.id);if(exact(x,["state"])&&["disabled","not_found","integrity_conflict"].includes(x.state))return x;
+ if(exact(x,["state","revision"])&&x.state==="other_branch_pending"&&x.revision===chat.revision)return x;
+ if(!exact(x,["state","branchId","requestId","revision","model","responseLength"])||!readyState.has(x.state)||x.branchId!==branch.id||!uuid.test(x.requestId)||x.revision!==chat.revision||typeof x.model!=="string"||!["short","medium","long"].includes(x.responseLength))fail();return Object.freeze({...x});
+}
+const labelOk=s=>bytes(s,480)&&s.trim()&&[...s.trim()].length<=120;
+const modelOk=s=>typeof s==="string"&&s.trim()&&s.length<=120;
+const newIds=values=>values.every(v=>uuid.test(v))&&new Set(values).size===values.length;
+export async function createBranch(client,chat,{parent=null,anchor=null,label,branch,request}){if(!newIds([branch,request])||parent!==null&&!uuid.test(parent)||anchor!==null&&!uuid.test(anchor)||parent===null&&anchor!==null||!labelOk(label))fail();
+ const x=await client.chatBranchCreate(chat.id,chat.revision,branch,request,parent,anchor,label);
+ if(exact(x,["state","revision"])&&["saved","replayed"].includes(x.state)&&x.revision===chat.revision+1)return x.state;
+ if(x?.state==="conflict"||x?.state==="lineage_unverified"||x?.state==="turn_pending"||x?.state==="disabled")return x.state;fail();
+}
+export async function prepareBranchText(client,chat,branch,{request,message,model,text,length="long"}){if(!newIds([request,message])||!modelOk(model)||!bytes(text,12000)||!text.trim()||!["short","medium","long"].includes(length))fail();
+ const r=await client.chatBranchPrepare(chat.id,branch.id,request,message,chat.revision,model,text,length);
+ if(r?.state==="prepared"&&r.request===request&&r.revision===chat.revision+1)return {state:"prepared",requestId:request,branchId:branch.id};
+ if(["disabled","conflict","turn_pending","unsupported_context","invalid","lineage_unverified","request_conflict"].includes(r?.state))return {state:r.state};fail();
+}
+export async function prepareBranchVariant(client,chat,sourceBranch,sourceMessage,{branch,createRequest,request,message,label,model,length="long",memory="off"}){if(!newIds([branch,createRequest,request,message])||!uuid.test(sourceMessage)||!uuid.test(sourceBranch.id)||!labelOk(label)||!modelOk(model)||!["short","medium","long"].includes(length)||!["off","branch_only"].includes(memory))fail();
+ const r=await client.chatBranchVariant(chat.id,chat.revision,sourceBranch.id,sourceMessage,branch,createRequest,request,message,label,model,length,memory);
+ if(r?.state==="prepared"&&r.branchId===branch&&r.requestId===request&&r.revision===chat.revision+2)return {state:"prepared",requestId:request,branchId:branch};
+ if(["disabled","conflict","variant_not_prepared","unsupported_context","invalid","lineage_unverified","request_conflict"].includes(r?.state))return {state:r.state};fail();
+}
+export async function dispatchBranch(client,chat,branchId,requestId){if(!uuid.test(branchId)||!uuid.test(requestId))fail();const r=await client.chatBranchDispatch(chat.id,branchId,requestId);
+ if(exact(r,["state","branchId","requestId","revision"])&&readyState.has(r.state)&&r.branchId===branchId&&r.requestId===requestId&&int(r.revision,1,Number.MAX_SAFE_INTEGER))return r.state;
+ if(exact(r,["state","revision"])&&["settled","cancelled"].includes(r.state)&&int(r.revision,1,Number.MAX_SAFE_INTEGER))return r.state;
+ if(exact(r,["state"])&&["disabled","not_found","context_conflict","insufficient_balance","reserve_unconfirmed","reserve_unverified","receipt_unconfirmed","model_unavailable","cancelled"].includes(r.state))return r.state;fail();
+}
+export async function cancelBranch(client,chat,branch,pending){if(pending.state!=="prepared"||pending.branchId!==branch.id||!uuid.test(pending.requestId)||pending.revision!==chat.revision)fail();const r=await client.chatBranchCancel(chat.id,branch.id,pending.requestId,pending.revision);
+ if(r?.state==="cancelled"&&r.revision===chat.revision+1)return "cancelled";if(["conflict","not_found","prepared","claimed","unknown"].includes(r?.state))return r.state;fail();
+}

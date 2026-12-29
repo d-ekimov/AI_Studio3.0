@@ -1,0 +1,13 @@
+name: Web closed branch write controls candidate
+on:
+  push:
+    branches: ['work/191-web-branch-actions-20261229']
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: npm ci
+      - run: node --check app.js && node --test chat-settings-web.test.mjs chat-branch-web.test.mjs chat-branch-memory-web.test.mjs chat-branch-actions-web.test.mjs branch-gateway.test.mjs && npm test

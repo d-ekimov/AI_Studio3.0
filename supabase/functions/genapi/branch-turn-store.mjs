@@ -1,0 +1,8 @@
+// Service RPC transport only. No credentials in source or browser. Auth /user must
+// already have verified the original bearer in the gateway before invoking this store.
+export function createBranchTurnStore({supabaseUrl,serviceKey,fetcher=globalThis.fetch}){
+ const url=new URL(supabaseUrl);if(url.protocol!=="https:"||!/^([a-z0-9-]+)\.supabase\.co$/.test(url.hostname)||url.pathname!=="/"||url.search||url.hash||url.username||url.password||url.port||typeof serviceKey!=="string"||!serviceKey.trim())throw Error("branch_store_unavailable");
+ async function rpc(name,args){const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),60000);try{const r=await fetcher(url.origin+"/rest/v1/rpc/"+name,{method:"POST",headers:{apikey:serviceKey,Authorization:"Bearer "+serviceKey,"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify(args),signal:ctl.signal,cache:"no-store",redirect:"error",credentials:"omit"});if(!r.ok)throw Error("branch_rpc_unconfirmed");const raw=await r.text();if(new TextEncoder().encode(raw).length>300000)throw Error("branch_rpc_unconfirmed");return JSON.parse(raw);}finally{clearTimeout(timer);ctl.abort();}}
+ const scope=s=>({p_owner:s.owner,p_session:s.session,p_aal:s.aal,p_chat:s.chatId,p_branch:s.branchId,p_request:s.requestId});
+ return Object.freeze({status:s=>rpc("ai_chat_branch_dispatch_status_v1",scope(s)),claim:s=>rpc("ai_chat_branch_turn_claim_v1",scope(s)),settle:s=>rpc("ai_chat_branch_turn_settle_v1",{p_owner:s.owner,p_chat:s.chatId,p_branch:s.branchId,p_request:s.requestId,p_claim:s.claimId,p_outcome:s.outcome,p_response:s.answer})});
+}
