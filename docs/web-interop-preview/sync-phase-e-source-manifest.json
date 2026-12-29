@@ -1,0 +1,52 @@
+[
+  {
+    "file": "chat-memory-linear-draft.sql",
+    "blob": "5d628988f83abce68cc9018d48a74f33187ca44b",
+    "end": "ROLLBACK"
+  },
+  {
+    "file": "chat-profile-sync-draft.sql",
+    "blob": "f9cceca36e9481705db8b271a1c7bcd330331e5b",
+    "end": "ROLLBACK"
+  },
+  {
+    "file": "chat-branch-lineage-draft.sql",
+    "blob": "f7d5e33b92c42555fecf68bbd6a1971f8eac05b4",
+    "end": "ROLLBACK"
+  },
+  {
+    "file": "chat-branch-turn-draft.sql",
+    "blob": "7ba91fc6e2d64add6c16d2d82e44c9b7fdcd40b6",
+    "end": "ROLLBACK"
+  },
+  {
+    "file": "chat-branch-read-fence-draft.sql",
+    "blob": "f290becb2230044886367567f695d861f04417a1",
+    "end": "ROLLBACK"
+  },
+  {
+    "file": "chat-branch-memory-draft.sql",
+    "blob": "133fe7d5c04f999327600a508f926e52c4a39ac8",
+    "end": "ROLLBACK"
+  },
+  {
+    "file": "chat-linear-system-draft.sql",
+    "blob": "37f61a1adc6c23b626a0f01ad08167e3d544f460",
+    "end": "ROLLBACK"
+  },
+  {
+    "file": "chat-branch-gateway-draft.sql",
+    "blob": "13dd61e70f0cff8d4c4b8ce0a681f10dda398017",
+    "end": "ROLLBACK"
+  },
+  {
+    "file": "chat-branch-variant-draft.sql",
+    "blob": "414dd1655fcf33a37e0924d170d9ce4a12554d3f",
+    "end": "ROLLBACK"
+  },
+  {
+    "file": "chat-branch-pending-draft.sql",
+    "blob": "b64fb9ef79c9a1ef3528e201848375b02008976b",
+    "end": "ROLLBACK"
+  }
+]
