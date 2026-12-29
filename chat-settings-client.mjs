@@ -8,7 +8,7 @@ const kind=k=>Object.hasOwn(CHAT_NOTE_KINDS,k);
 const date=x=>typeof x==="string"&&Number.isFinite(Date.parse(x));
 const profileKeys=["chatId","revision","pinned","archived","systemInstructions","instructionsDispatchReady"];
 const noteKeys=["id","kind","content","pinned","createdAt","updatedAt"];
-const profileOk=x=>exact(x,profileKeys)&&uuid.test(x.chatId)&&rev(x.revision)&&typeof x.pinned==="boolean"&&typeof x.archived==="boolean"&&bytes(x.systemInstructions,6000)&&x.instructionsDispatchReady===false;
+const profileOk=x=>exact(x,profileKeys)&&uuid.test(x.chatId)&&rev(x.revision)&&typeof x.pinned==="boolean"&&typeof x.archived==="boolean"&&bytes(x.systemInstructions,6000)&&typeof x.instructionsDispatchReady==="boolean";
 const noteOk=x=>exact(x,noteKeys)&&uuid.test(x.id)&&kind(x.kind)&&bytes(x.content,1000)&&x.content.trim().length>0&&typeof x.pinned==="boolean"&&date(x.createdAt)&&date(x.updatedAt);
 function fail(){throw Error("chat_settings_unconfirmed");}
 export async function readChatProfiles(client,chats){

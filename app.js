@@ -29,7 +29,7 @@
   function closeNormalGallery(){normalGallery?.close();normalGallery=null;const nav=$('#galleryNav');if(nav)nav.hidden=true;}
   async function initNormalGallery(){if(!sharedRequested||!NORMAL_GALLERY_SYNC_V2||!currentUser)return;const owner=currentUser.id;try{const [{createWebCloudGalleryPreview},{mountWebCloudGallery}]=await Promise.all([import('./cloud-gallery-preview.mjs'),import('./cloud-gallery-preview-ui.mjs')]);if(currentUser?.id!==owner)return;const api=createWebCloudGalleryPreview(supabase,{enabled:true,writeEnabled:NORMAL_GALLERY_WRITE_V2,syncV2:true,baseUrl:supabase.supabaseUrl,publishableKey:supabase.supabaseKey});const cap=await api.capability();if(currentUser?.id!==owner||!cap.enabled){api.close();return;}normalGallery=mountWebCloudGallery($('#normalCloudGallery'),api,{enabled:true,writeEnabled:cap.writeEnabled,auth:supabase.auth});if(normalGallery)$('#galleryNav').hidden=false;}catch{closeNormalGallery();}}
   let sharedSync=null,sharedMulti=null,nativeMultiState=null,sharedMultiRows=[],sharedMultiCaps=null,sharedMultiCatalog=[];
-  const CHAT_PROFILE_CANDIDATE=false,CHAT_MEMORY_CANDIDATE=false,BRANCH_PICKER_CANDIDATE=false;
+  const CHAT_PROFILE_CANDIDATE=false,CHAT_MEMORY_CANDIDATE=false,BRANCH_PICKER_CANDIDATE=false,BRANCH_MEMORY_UI_CANDIDATE=false;
   let branchPickerModule=null;
   let chatSettingsModule=null,chatProfiles=null,showArchivedChats=false,chatSettingsBusy=false;
   function clearChatSettings(){chatProfiles=null;showArchivedChats=false;chatSettingsBusy=false;$('#chatSettingsBar')?.replaceChildren();$('#chatArchiveToggle')?.remove();}
@@ -383,9 +383,9 @@ content.textContent=m.projectCard?.text ?? m.content ?? m.text ?? "";
     if(CHAT_PROFILE_CANDIDATE&&ready){
       btn(profile.pinned?"Открепить":"Закрепить",()=>changeChatSetting(c,"profile","pin",!profile.pinned));
       btn(profile.archived?"Вернуть из архива":"В архив",()=>changeChatSetting(c,"profile","archive",!profile.archived));
-      btn("Инструкции",()=>{if($("#appDialog").open)return;openDialog("Инструкции чата","Инструкции сохранены в облаке. Передача модели пока не подключена.","Сохранить",()=>changeChatSetting(c,"profile","instructions",$("#chatSystemInstructions").value),[{id:"chatSystemInstructions",label:"Системные инструкции",value:profile.systemInstructions,multiline:true,maxLength:6000}]);});
+      btn("Инструкции",()=>{if($("#appDialog").open)return;openDialog("Инструкции чата",profile.instructionsDispatchReady?"Инструкции хранятся в облаке и входят в контекст модели.":"Инструкции сохранены в облаке. Передача модели пока не подключена.","Сохранить",()=>changeChatSetting(c,"profile","instructions",$("#chatSystemInstructions").value),[{id:"chatSystemInstructions",label:"Системные инструкции",value:profile.systemInstructions,multiline:true,maxLength:6000}]);});
     }
-    if(CHAT_MEMORY_CANDIDATE)btn("Память чата",()=>showChatMemory(c));
+    if(CHAT_MEMORY_CANDIDATE&&!c.branchRequired)btn("Память чата",()=>showChatMemory(c));
   }
   async function changeChatSetting(c,type,action,value){
     if(chatSending||chatSettingsBusy||!sharedSync||!chatSettingsModule||c!==currentChat()||c.state!=="active")return false;
@@ -431,6 +431,7 @@ content.textContent=m.projectCard?.text ?? m.content ?? m.text ?? "";
       openDialog("Ветви переписки","Выбор показывает только историю выбранной ветви. Отправка и создание ветвей пока закрыты.","Закрыть",()=>{});
       const root=$("#dialogFields"),token=crypto.randomUUID();dialog.dataset.chatBranch=token;const select=document.createElement("select"),box=document.createElement("section"),status=document.createElement("p"),nav=document.createElement("div");select.setAttribute("aria-label","Ветвь переписки");for(const b of rows){const o=document.createElement("option");o.value=b.id;o.textContent="· ".repeat(b.depth)+b.label+" ("+b.messageCount+")";select.append(o);}root.append(select,status,box,nav);
       let epoch=0;const still=()=>alive()&&dialog.open&&dialog.dataset.chatBranch===token&&root.contains(box);
+      if(BRANCH_MEMORY_UI_CANDIDATE){const memory=document.createElement("button");memory.type="button";memory.className="outline-btn";memory.textContent="Память выбранной ветви";memory.addEventListener("click",()=>{const branch=rows.find(b=>b.id===select.value);if(!branch||!still())return;dialog.close();void showBranchMemory(chat,branch);});root.insertBefore(memory,status);}
       async function page(after=0){const id=select.value,branch=rows.find(b=>b.id===id);if(!branch||!still())return;const g=++epoch;box.replaceChildren();nav.replaceChildren();status.textContent="Проверяем ветвь…";
         try{const r=await branchPickerModule.readBranchPage(transport,chat,branch,after);if(!still()||g!==epoch||select.value!==id)return;status.textContent="Сообщения "+(branch.messageCount?after+1:0)+"–"+(after+r.messages.length)+" из "+branch.messageCount;
           for(const m of r.messages){const row=document.createElement("article"),name=document.createElement("strong"),body=document.createElement("p");name.textContent=m.role==="user"?"Пользователь":"ИИ";body.textContent=m.content;row.append(name,body);if(m.attachmentCount||m.citationCount){const note=document.createElement("small");note.textContent="Вложения: "+m.attachmentCount+" · источники: "+m.citationCount;row.append(note);}box.append(row);}
@@ -438,6 +439,38 @@ content.textContent=m.projectCard?.text ?? m.content ?? m.text ?? "";
         }catch{if(still()&&g===epoch)status.textContent="Ветвь изменилась или недоступна. Закрой и обнови список.";}}
       dialog.addEventListener("close",()=>{if(dialog.dataset.chatBranch===token){delete dialog.dataset.chatBranch;epoch++;box.replaceChildren();}},{once:true});select.addEventListener("change",()=>void page());await page();
     }catch{if(alive())toast("Ветви не подтверждены сервером.");}
+  }
+  async function changeBranchMemory(chat,branch,action,value){
+    if(!BRANCH_MEMORY_UI_CANDIDATE||chatSending||chatSettingsBusy||chat!==currentChat()||!chat.branchRequired)return false;
+    const transport=sharedSync,owner=currentUser?.id,id=chat.id,alive=()=>sharedSync===transport&&currentUser?.id===owner;
+    chatSettingsBusy=true;chatSending=true;renderChatSettings();
+    try{const state=await branchPickerModule.saveBranchMemory(transport,chat,branch,action,value,crypto.randomUUID());if(alive())toast(["saved","replayed"].includes(state)?"Память ветви сохранена.":state==="conflict"?"Версия изменилась. Обнови ветвь.":state==="turn_pending"?"Дождись завершения ответа.":"Изменение не сохранено.");}
+    catch{if(alive())toast("Операция не подтверждена. Проверь ветвь перед повтором.");}
+    finally{if(alive()){try{await reloadSharedHistory();if(alive()&&activeChatId===id&&currentChat()?.state==="active")await applySharedDetail(id);}catch{if(alive()){chatProfiles=null;renderHistory();toast("Обнови историю перед новым действием.");}}finally{if(alive()){chatSending=false;chatSettingsBusy=false;renderChat();}}}}
+    return true;
+  }
+  function editBranchNote(chat,branch,note=null){
+    if(chat!==currentChat()||chatSending||$("#appDialog").open)return;
+    const kinds=chatSettingsModule.CHAT_NOTE_KINDS;
+    openDialog(note?"Редактировать память ветви":"Новая запись ветви","Хранится только в выбранной ветви; записи других ветвей не передаются.","Сохранить",()=>changeBranchMemory(chat,branch,"upsert",{id:note?.id||crypto.randomUUID(),kind:$("#branchNoteKind").value,content:$("#branchNoteContent").value,pinned:$("#branchNotePinned").value==="yes"}),[
+      {id:"branchNoteKind",label:"Тип",value:note?.kind||"fact",options:Object.entries(kinds).map(([value,label])=>({value,label}))},
+      {id:"branchNoteContent",label:"Содержание (до 1000 байт)",value:note?.content||"",multiline:true,maxLength:1000},
+      {id:"branchNotePinned",label:"Закрепление",value:note?.pinned?"yes":"no",options:[{value:"no",label:"Не закреплять"},{value:"yes",label:"Закрепить"}]}]);
+  }
+  async function showBranchMemory(chat,branch){
+    if(!BRANCH_MEMORY_UI_CANDIDATE||!branchPickerModule||!chatSettingsModule||chat!==currentChat()||chatSending||$("#appDialog").open)return;
+    const transport=sharedSync,owner=currentUser?.id,rev=chat.revision,dialog=$("#appDialog"),alive=()=>sharedSync===transport&&currentUser?.id===owner&&currentChat()===chat&&chat.revision===rev&&!chatSending;
+    try{const view=await branchPickerModule.readBranchMemory(transport,chat,branch);if(!alive()||dialog.open)return;if(!view){toast("Память ветви ещё не включена.");return;}
+      openDialog("Память ветви: "+branch.label,"Записи из других ветвей не передаются. Старые общие заметки не импортируются автоматически.","Закрыть",()=>{});
+      const root=$("#dialogFields"),line=document.createElement("p");line.textContent=view.contextReady?(view.enabled?"Контекст активен.":"Контекст выключен."):"Использование памяти в ответах пока недоступно.";root.append(line);
+      if(view.previousChatMemoryEnabled&&!view.configured){const p=document.createElement("p");p.textContent="Раньше была включена общая память. Выбери отдельную настройку этой ветви.";root.append(p);}
+      const add=(parent,label,fn,disabled=false)=>{const b=document.createElement("button");b.type="button";b.className="outline-btn";b.textContent=label;b.disabled=disabled;b.addEventListener("click",()=>{if(alive()&&dialog.open)fn();});parent.append(b);};
+      const closeThen=fn=>{dialog.close();fn();};
+      add(root,"Добавить запись",()=>closeThen(()=>editBranchNote(chat,branch)),view.notes.length>=100);
+      if(view.enabled||view.previousChatMemoryEnabled&&!view.configured)add(root,"Не использовать память",()=>{if(confirm("Отключить память для выбранной ветви?"))closeThen(()=>changeBranchMemory(chat,branch,"disable",null));});
+      if(!view.enabled&&view.contextReady)add(root,"Включить память ветви",()=>{if(confirm("Использовать записи только этой ветви в будущих ответах?"))closeThen(()=>changeBranchMemory(chat,branch,"enable",null));});
+      for(const note of view.notes){const row=document.createElement("section"),title=document.createElement("strong"),body=document.createElement("p");title.textContent=(note.pinned?"📌 ":"")+chatSettingsModule.CHAT_NOTE_KINDS[note.kind];body.textContent=note.content;row.append(title,body);root.append(row);add(row,"Изменить",()=>closeThen(()=>editBranchNote(chat,branch,note)));add(row,"Удалить",()=>{if(confirm("Удалить запись этой ветви с сервера?"))closeThen(()=>changeBranchMemory(chat,branch,"delete",{id:note.id}));});}
+    }catch{if(alive())toast("Память ветви не подтверждена сервером.");}
   }
   function showUnconfirmedSharedAnswer(text){
     if(typeof text!=='string'||!text.trim())return;
@@ -2021,7 +2054,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     currentUser = session.user;
     renderSidebarProfile(currentUser);
     if(sharedRequested){
-      if(CHAT_PROFILE_CANDIDATE||CHAT_MEMORY_CANDIDATE)chatSettingsModule=await import('./chat-settings-client.mjs');
+      if(CHAT_PROFILE_CANDIDATE||CHAT_MEMORY_CANDIDATE||BRANCH_MEMORY_UI_CANDIDATE)chatSettingsModule=await import('./chat-settings-client.mjs');
       if(BRANCH_PICKER_CANDIDATE)branchPickerModule=await import('./chat-branch-client.mjs');
       const {createSharedHistoryClient}=await import('./shared-history-client.mjs');
       const {createNativeMultiClient}=await import('./shared-native-multi-client.mjs');

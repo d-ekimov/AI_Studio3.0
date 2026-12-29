@@ -1,3 +1,4 @@
+import {CHAT_NOTE_KINDS} from "./chat-settings-client.mjs";
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const exact=(x,k)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(a=>Object.hasOwn(x,a));
 const int=(x,min,max)=>Number.isSafeInteger(x)&&x>=min&&x<=max;
@@ -17,4 +18,21 @@ export async function readBranchPage(client,chat,branch,after,limit=20){
  const next=after+x.messages.length<branch.messageCount?after+x.messages.length:null;if(x.next!==next)fail();
  // No automatic URL fetch; return literal message text and reference counts only.
  return Object.freeze({messages:x.messages.map(m=>Object.freeze({id:m.id,position:m.position,role:m.role,content:m.content,attachmentCount:m.attachments.length,citationCount:m.citations.length})),next});
+}
+
+const kind=k=>Object.hasOwn(CHAT_NOTE_KINDS,k);
+const bytes=(s,max)=>typeof s==="string"&&new TextEncoder().encode(s).length<=max;
+export async function readBranchMemory(client,chat,branch){const x=await client.chatBranchMemoryRead(chat.id,branch.id);if(exact(x,["state"])&&x.state==="disabled")return null;
+ if(!exact(x,["state","revision","branchId","configured","enabled","previousChatMemoryEnabled","contextReady","notes"])||x.state!=="ok"||x.revision!==chat.revision||x.branchId!==branch.id||["configured","enabled","previousChatMemoryEnabled","contextReady"].some(k=>typeof x[k]!=="boolean")||x.enabled&&!x.configured||!Array.isArray(x.notes)||x.notes.length>100)fail();
+ const seen=new Set();for(const n of x.notes){if(!exact(n,["id","kind","content","pinned","createdAt","updatedAt"])||!uuid.test(n.id)||seen.has(n.id)||!kind(n.kind)||!bytes(n.content,1000)||!n.content.trim()||typeof n.pinned!=="boolean"||!Number.isFinite(Date.parse(n.createdAt))||!Number.isFinite(Date.parse(n.updatedAt)))fail();seen.add(n.id);}
+ return Object.freeze({...x,notes:Object.freeze(x.notes.map(n=>Object.freeze({...n})))});
+}
+export async function saveBranchMemory(client,chat,branch,action,options,request){if(!uuid.test(chat.id)||!uuid.test(branch.id)||!int(chat.revision,1,Number.MAX_SAFE_INTEGER)||!uuid.test(request))fail();let note=null,k=null,content=null,pinned=null;
+ if(action==="upsert"){if(!exact(options,["id","kind","content","pinned"])||!uuid.test(options.id)||!kind(options.kind)||!bytes(options.content,1000)||!options.content.trim()||typeof options.pinned!=="boolean")fail();({id:note,kind:k,content,pinned}=options);}
+ else if(action==="delete"){if(!exact(options,["id"])||!uuid.test(options.id))fail();note=options.id;}
+ else if(!["enable","disable"].includes(action)||options!==null)fail();
+ const r=await client.chatBranchMemoryChange(chat.id,branch.id,chat.revision,request,action,note,k,content,pinned);
+ if(exact(r,["state","revision"])&&["saved","replayed"].includes(r.state)&&r.revision===chat.revision+1)return r.state;
+ if(exact(r,["state","revision"])&&["conflict","turn_pending","request_conflict","lineage_unverified","capacity"].includes(r.state)&&int(r.revision,1,Number.MAX_SAFE_INTEGER))return r.state;
+ if(exact(r,["state"])&&["disabled","invalid","not_found"].includes(r.state))return r.state;fail();
 }
