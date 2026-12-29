@@ -74,6 +74,9 @@ export function createOwnerRuntime041(client,env) {
    if(result?.roundId!==roundId||typeof result.researchId!=="string"||!round||round.userId!==userId||round.chatId!==chatId||round.branchId!==branchId||round.plan.researchMode!==mode)throw new MultiControlError("round_scope_mismatch",404);
    return {...round,researchId:result.researchId,researchStatus:result.researchStatus};
   },
+  async claimResearchAnswer({userId,session,aal,roundId,attemptId,jobId,modelId}){
+   guard(userId);return await rpc("multi_041_research_answer_claim_v2",{p_owner:userId,p_session:session,p_aal:aal,p_round:roundId,p_attempt:attemptId,p_job:jobId,p_model:modelId});
+  },
   async researchStatus({userId,session,aal,roundId}){
    guard(userId);return await rpc("multi_041_research_status_v2",{p_owner:userId,p_session:session,p_aal:aal,p_round:roundId});
   },
@@ -219,13 +222,18 @@ export async function callMultiProvider({fetcher,apiKey,modelId,slug,family,mess
  catch{if(response.ok)return unknown("invalid_provider_response",{httpStatus:response.status,providerRef:safeRef(response.headers?.get?.("x-request-id"))});}
  return classifyReply(response,data,{modelId,slug,family});
 }
-export async function advanceRound041({store,roundId,userId,expectedIndex,reply,authorize,memoryStore,legacyClient=false,prepareRich}){
+export async function advanceRound041({store,roundId,userId,expectedIndex,reply,authorize,memoryStore,legacyClient=false,prepareRich,researchReady,runGrounded}){
  let round=await store.load(roundId,userId);
  if(!round)throw new MultiControlError("round_not_found",404);
  if(legacyClient)assertLegacyRound(round);
- // No generic paid dispatch for a research-bound round; the grounded receipt path is separate.
- if(round.plan?.researchMode!==undefined)throw new MultiControlError("research_answer_unavailable",409);
+ const research=round.plan?.researchMode!==undefined;
  if(round.status!=="ready"||Number.isInteger(expectedIndex)&&round.currentIndex!==expectedIndex)return round;
+ let researchInfo=null;
+ if(research){
+  if(typeof researchReady!=="function"||typeof runGrounded!=="function")throw new MultiControlError("research_answer_unavailable",409);
+  researchInfo=await researchReady({round,userId});
+  if(researchInfo?.researchStatus!=="ready"||typeof researchInfo.researchId!=="string")return {...round,...researchInfo};
+ }
  const i=round.currentIndex,p=round.plan.participants[i];
  if(!p)throw new MultiControlError("invalid_round");
  const claimed=await store.claim(roundId,userId,i);
@@ -256,9 +264,10 @@ export async function advanceRound041({store,roundId,userId,expectedIndex,reply,
  const dispatched=await store.sent(roundId,userId,attempt);
  if(!dispatched)return await store.load(roundId,userId);
  let response;
- try{response=await reply({modelId:p.modelId,messages,length:p.length,attemptId:attempt,...(providerMessages?{providerMessages}:{})});}
- catch{return await fail(true,{reason:"provider_outcome_unknown"});}
- if(!response?.ok)return await fail(response?.unknown!==false,{reason:response?.reason??"provider_outcome_unknown",httpStatus:response?.httpStatus,providerRef:response?.providerRef,reportedModel:response?.reportedModel});
+ const recover=async()=>{if(!research)return null;try{const current=await store.load(roundId,userId);if(current&&(current.currentIndex>i||current.status==="completed"))return current;}catch{}return null;};
+ try{response=research?await runGrounded({round,participant:p,researchInfo,messages:providerMessages??messages,attemptId:attempt}):await reply({modelId:p.modelId,messages,length:p.length,attemptId:attempt,...(providerMessages?{providerMessages}:{})});}
+ catch{const recovered=await recover();return recovered??await fail(true,{reason:"provider_outcome_unknown"});}
+ if(!response?.ok){const recovered=await recover();return recovered??await fail(response?.unknown!==false,{reason:response?.reason??"provider_outcome_unknown",httpStatus:response?.httpStatus,providerRef:response?.providerRef,reportedModel:response?.reportedModel});}
  if(response.modelId!==p.modelId||typeof response.text!=="string"||!response.text.trim())return await fail(true,{reason:"invalid_provider_response"});
  // Persistence error must not trigger another provider call. Stale sent claim will
  // transition to outcome unknown for manual investigation.

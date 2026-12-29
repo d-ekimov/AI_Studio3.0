@@ -1,0 +1,29 @@
+name: Native Multi grounded receipts (isolated)
+on:
+  push:
+    branches: ['work/110-native-multi-grounded-receipts-20261229']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: ravdic_native_grounded_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_native_grounded_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --test docs/web-interop-preview/shared-native-multi-grounded-receipts.test.mjs docs/web-interop-preview/shared-native-multi-research-binding.test.mjs
+      - run: npm ci --ignore-scripts && npm test
+      - run: node docs/web-interop-preview/native-multi-create-fixture-source.mjs
+      - run: node docs/web-interop-preview/native-multi-research-binding-fixture-source.mjs
+      - run: node docs/web-interop-preview/native-multi-grounded-fixture-source.mjs
+      - run: psql -h 127.0.0.1 -U postgres -d ravdic_native_grounded_fixture -v ON_ERROR_STOP=1 -f docs/web-interop-preview/shared-native-multi-grounded-receipts-test.sql
+        env:
+          PGPASSWORD: local_fixture_only
