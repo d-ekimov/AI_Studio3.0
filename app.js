@@ -49,6 +49,7 @@
   // Проекты и задачи загружаются из Supabase
   let tasks = [];
   let projects = [];
+  let workspaceClient=null,workspaceView=null,workspaceState="loading",workspacePending=false,workspaceBusy=false,workspaceShowArchived=false,workspaceTaskFilter="all";
 
   let toastTimer;
   const toast = (msg) => { const el=$("#toast"); el.textContent=msg; el.classList.add("show"); clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.classList.remove("show"),2600); };
@@ -111,6 +112,7 @@ function renderSidebarProfile(user) {
     $("#pageCrumb").textContent=pageNames[page];
     $("#sidebar").classList.remove("sidebar-open");
     window.scrollTo({top:0,behavior:"smooth"});
+    if(sharedRequested&&workspaceClient&&["projects","tasks"].includes(page)&&!workspaceBusy)void loadProjectsAndTasks();
   };
   $$("[data-page]").forEach(btn=>btn.addEventListener("click",()=>go(btn.dataset.page)));
   $("#menuToggle").addEventListener("click",()=>$("#sidebar").classList.toggle("sidebar-open"));
@@ -1352,9 +1354,71 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
       input.focus();
     }
   });
-    // Загружаем проекты и задачи пользователя из Supabase
+    function workspaceEditable(){return sharedRequested&&workspaceClient&&workspaceState==="ready"&&!workspacePending&&!workspaceBusy&&workspaceView!=null;}
+  function workspaceResult(view){
+    workspaceView=view;
+    projects=view?view.payload.projects.map(p=>({...p,desc:p.description})):[];
+    tasks=view?view.payload.tasks.map(t=>({...t,project_id:t.projectId,desc:t.description})):[];
+    if(workspaceTaskFilter!=="all"&&workspaceTaskFilter!=="personal"&&!projects.some(p=>p.id===workspaceTaskFilter))workspaceTaskFilter="all";
+    renderProjects();renderTasks();
+  }
+  function workspaceStatus(){
+    if(!sharedRequested)return;
+    for(const [id,anchor] of [["workspaceProjectsStatus","#projectGrid"],["workspaceTasksStatus","#taskList"]]){
+      let bar=$("#"+id);if(!bar){bar=document.createElement("div");bar.id=id;bar.className="workflow-status workspace-toolbar";$(anchor).before(bar);}
+      bar.replaceChildren();
+      const p=document.createElement("span");p.textContent=workspacePending?"Изменение не подтверждено сервером. Проверь квитанцию перед новым действием.":workspaceState==="ready"&&workspaceView?"Общее облачное хранилище · версия "+workspaceView.revision:workspaceState==="not_enabled"?"Общее хранилище ещё не включено. Старые серверные данные не изменяются.":workspaceState==="loading"?"Проверяем общее хранилище…":"Серверное состояние не подтверждено. Обнови данные; запись заблокирована.";bar.append(p);
+      const add=(name,action,disabled=false)=>{const b=document.createElement("button");b.type="button";b.className="outline-btn";b.textContent=name;b.disabled=disabled;b.addEventListener("click",action);bar.append(b);};
+      add("Обновить",()=>loadProjectsAndTasks(),workspaceBusy||!workspaceClient);
+      if(workspacePending)add("Проверить квитанцию",()=>loadProjectsAndTasks(),workspaceBusy||!workspaceClient);
+      if(workspacePending)add("Снять блок после проверки",async()=>{if(!confirm("Проверить квитанцию ещё раз и снять локальный блок, если сервер не подтвердил операцию? Запрос не будет повторён. Проверь список перед новым действием."))return;
+        const c=workspaceClient,owner=currentUser?.id;if(!c||!owner||workspaceBusy)return;workspaceBusy=true;workspaceStatus();try{const r=await c.releasePending(true);if(workspaceClient!==c||currentUser?.id!==owner)return;workspacePending=r.pending;workspaceState="ready";workspaceResult(r.view);}catch{if(workspaceClient===c&&currentUser?.id===owner)toast("Квитанция не подтверждена.");}finally{if(workspaceClient===c&&currentUser?.id===owner){workspaceBusy=false;renderProjects();renderTasks();}}
+      },workspaceBusy);
+      if(id==="workspaceProjectsStatus")add(workspaceShowArchived?"Показать активные проекты":"Показать архив",()=>{workspaceShowArchived=!workspaceShowArchived;renderProjects();},false);
+    }
+    $("#addProject").disabled=!workspaceEditable();$("#addTask").disabled=!workspaceEditable();
+  }
+  async function workspaceChange(expected,op,success="Изменения сохранены."){
+    const c=workspaceClient,owner=currentUser?.id;if(!workspaceEditable()||!c||!owner){toast("Сначала подтверди серверные данные.");return false;}
+    workspaceBusy=true;workspaceStatus();
+    try{
+      const r=await c.mutate(expected,op);if(workspaceClient!==c||currentUser?.id!==owner)return false;
+      workspacePending=r.pending===true;
+      if(["saved","replayed"].includes(r.state)){workspaceState="ready";workspaceResult(r.view);toast(success);return true;}
+      workspaceState=r.state==="conflict"?"refresh_required":workspacePending?"ready":"refresh_required";workspaceResult(r.view);
+      toast(r.state==="receipt_unconfirmed"?"Операция не подтверждена. Не отправляй её заново.":r.state==="conflict"?"Данные изменились на другом устройстве. Обнови и проверь черновик.":"Изменение не сохранено. Проверь данные.");return false;
+    }catch{if(workspaceClient===c&&currentUser?.id===owner){workspaceState="refresh_required";try{workspacePending=c.hasPending();}catch{}toast("Сервер не подтвердил действие. Сначала обнови данные.");}return false;}
+    finally{if(workspaceClient===c&&currentUser?.id===owner){workspaceBusy=false;renderProjects();renderTasks();}}
+  }
+  function workspaceProjectDialog(p=null){
+    if(!workspaceEditable()){toast("Общее хранилище недоступно.");return;}
+    const base=workspaceView.revision,id=p?.id||crypto.randomUUID();
+    openDialog(p?"Проект":"Новый проект",p?"Изменения будут сохранены в общем хранилище сайта и приложения.":"Создай проект в общем облачном хранилище.","Сохранить",async()=>{
+      const name=$("#workspaceName")?.value.trim();if(!name){toast("Укажи название проекта.");return false;}
+      const patch={name,description:$("#workspaceDescription").value,notes:$("#workspaceNotes").value,instructions:$("#workspaceInstructions").value};
+      return workspaceChange(base,{action:p?"project_patch":"project_create",id,patch},"Проект сохранён.");
+    },[{id:"workspaceName",label:"Название",value:p?.name||"",maxLength:200},{id:"workspaceDescription",label:"Описание",value:p?.description||"",multiline:true,maxLength:8000},{id:"workspaceNotes",label:"Заметки",value:p?.notes||"",multiline:true,maxLength:8000},{id:"workspaceInstructions",label:"Инструкции для ИИ",value:p?.instructions||"",multiline:true,maxLength:8000}]);
+  }
+  function workspaceTaskDialog(task=null,projectId=null){
+    if(!workspaceEditable()){toast("Общее хранилище недоступно.");return;}
+    const base=workspaceView.revision,id=task?.id||crypto.randomUUID(),options=[{value:"",label:"Без проекта"},...projects.map(p=>({value:p.id,label:p.name+(p.archived?" (архив)":"")}))];
+    openDialog(task?"Задача":"Новая задача","Задача появится в общем хранилище.","Сохранить",async()=>{
+      const title=$("#workspaceTaskTitle")?.value.trim();if(!title){toast("Укажи название задачи.");return false;}
+      const patch={title,description:$("#workspaceTaskDesc").value,projectId:$("#workspaceTaskProject").value||null,priority:Number($("#workspaceTaskPriority").value),deadline:$("#workspaceTaskDeadline").value||null};
+      return workspaceChange(base,{action:task?"task_patch":"task_create",id,patch},"Задача сохранена.");
+    },[{id:"workspaceTaskTitle",label:"Название",value:task?.title||"",maxLength:200},{id:"workspaceTaskDesc",label:"Описание",value:task?.description||"",multiline:true,maxLength:8000},{id:"workspaceTaskProject",label:"Проект",value:task?.project_id||projectId||"",options},{id:"workspaceTaskPriority",label:"Приоритет",value:String(task?.priority??1),options:[{value:"0",label:"Низкий"},{value:"1",label:"Обычный"},{value:"2",label:"Высокий"},{value:"3",label:"Критический"}]},{id:"workspaceTaskDeadline",label:"Срок",type:"date",value:task?.deadline||""}]);
+  }
+
+  // Загружаем проекты и задачи пользователя из Supabase
   async function loadProjectsAndTasks() {
     if (!currentUser) return;
+    if(sharedRequested){
+      const c=workspaceClient,owner=currentUser.id;if(!c||workspaceBusy){workspaceStatus();return;}
+      workspaceBusy=true;workspaceState=workspaceView?"refresh_required":"loading";workspaceStatus();
+      try{const r=await c.load();if(workspaceClient!==c||currentUser?.id!==owner)return;workspacePending=r.pending===true;workspaceState=r.state;workspaceResult(r.view);}
+      catch{if(workspaceClient===c&&currentUser?.id===owner){workspaceState="refresh_required";try{workspacePending=c.hasPending();}catch{};}}
+      finally{if(workspaceClient===c&&currentUser?.id===owner){workspaceBusy=false;renderProjects();renderTasks();}}return;
+    }
 
     const { data: projectRows, error: projectError } = await supabase
       .from("ai_projects")
@@ -1399,35 +1463,32 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     const grid = $("#projectGrid");
     grid.innerHTML = "";
 
-    projects.forEach(p => {
+    projects.filter(p=>!sharedRequested||p.archived===workspaceShowArchived).forEach(p => {
       const card = document.createElement("article");
       card.className = "project-card";
 
       const taskCount = tasks.filter(t => t.project_id === p.id).length;
 
-      card.innerHTML = `
-        <div class="project-icon ${p.color || "purple-bg"}">${p.icon || "✧"}</div>
-        <span class="project-state ${p.state === "Идея" ? "quiet-state" : ""}">${p.state || "В работе"}</span>
-        <h3></h3>
-        <p></p>
-        <div class="project-meta">
-          <span>◷ Supabase</span>
-          <span>${taskCount} задач</span>
-        </div>
-        <button class="text-action">Открыть проект <span>→</span></button>
-      `;
-
-      $("h3", card).textContent = p.name;
-      $("p", card).textContent = p.desc;
-
-      $(".text-action", card).addEventListener("click", () => {
-        openDialog(
-          p.name,
-          p.desc || "Описание проекта не указано.",
-          "Понятно",
-          () => {}
-        );
-      });
+      const icon=document.createElement("div");icon.className="project-icon "+(["purple-bg","blue-bg","green-bg","pink-bg","orange-bg","cyan-bg"].includes(p.color)?p.color:"purple-bg");icon.textContent=p.icon||"✧";
+      const badge=document.createElement("span");badge.className="project-state"+(p.state==="Идея"?" quiet-state":"");badge.textContent=p.archived?"В архиве":p.state||"В работе";
+      const title=document.createElement("h3");title.textContent=p.name;
+      const desc=document.createElement("p");desc.textContent=p.desc||"";
+      const meta=document.createElement("div");meta.className="project-meta";
+      for(const value of [sharedRequested?"◷ Облако":"◷ Supabase",taskCount+" задач"]){const span=document.createElement("span");span.textContent=value;meta.append(span);}
+      const open=document.createElement("button");open.type="button";open.className="text-action";open.textContent="Открыть проект →";
+      open.addEventListener("click",()=>sharedRequested&&workspaceEditable()?workspaceProjectDialog(p):openDialog(p.name,[p.desc||"Описание проекта не указано.",p.notes?"Заметки: "+p.notes:"",p.instructions?"Инструкции для ИИ: "+p.instructions:""].filter(Boolean).join("\n\n"),"Понятно",()=>{}));
+      card.append(icon,badge,title,desc,meta,open);
+      if(sharedRequested){
+        const actions=document.createElement("div");actions.className="workflow-actions";
+        const add=(name,action,disabled=false)=>{const b=document.createElement("button");b.type="button";b.className="outline-btn";b.textContent=name;b.disabled=disabled;b.addEventListener("click",action);actions.append(b);};
+        add("Задачи проекта",()=>{workspaceTaskFilter=p.id;go("tasks");renderTasks();});
+        add("Добавить задачу",()=>workspaceTaskDialog(null,p.id),!workspaceEditable());
+        add(p.archived?"Вернуть из архива":"Архивировать",()=>workspaceChange(workspaceView.revision,{action:"project_patch",id:p.id,patch:{archived:!p.archived}}),!workspaceEditable());
+        add("Удалить",()=>{if(confirm("Удалить проект? Связанные задачи останутся в личном списке."))void workspaceChange(workspaceView.revision,{action:"project_delete",id:p.id,confirmed:true},"Проект удалён.");},!workspaceEditable());
+        const order=projects.map(x=>x.id),at=order.indexOf(p.id);
+        for(const [label,step] of [["↑",-1],["↓",1]])add(label,()=>{const ids=[...order];[ids[at],ids[at+step]]=[ids[at+step],ids[at]];void workspaceChange(workspaceView.revision,{action:"project_reorder",ids});},!workspaceEditable()||at+step<0||at+step>=order.length);
+        card.append(actions);
+      }
 
       grid.appendChild(card);
     });
@@ -1435,12 +1496,13 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     const add = document.createElement("button");
     add.className = "add-project-card";
     add.innerHTML = "<span>＋</span><strong>Создать проект</strong><small>Начни с чистого листа</small>";
-    add.addEventListener("click", createProject);
-    grid.appendChild(add);
+    add.addEventListener("click", createProject);if(sharedRequested)add.disabled=!workspaceEditable();
+    grid.appendChild(add);workspaceStatus();
   };
 
   // Создание проекта в Supabase
   function createProject() {
+    if(sharedRequested){workspaceProjectDialog();return;}
     openDialog(
       "Новый проект",
       "Дай проекту название и коротко опиши цель.",
@@ -1512,25 +1574,28 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     list.innerHTML = "";
 
     const filter = $("#taskFilter").value;
+    if(sharedRequested){let select=$("#workspaceProjectTaskFilter");if(!select){select=document.createElement("select");select.id="workspaceProjectTaskFilter";select.setAttribute("aria-label","Проект задачи");$("#taskFilter").after(select);select.addEventListener("change",()=>{workspaceTaskFilter=select.value;renderTasks();});}select.replaceChildren();for(const [v,label] of [["all","Все проекты"],["personal","Личные задачи"],...projects.map(p=>[p.id,p.name])]){const opt=document.createElement("option");opt.value=v;opt.textContent=label;select.append(opt);}select.value=workspaceTaskFilter;}
 
     tasks
+      .filter(t=>!sharedRequested||workspaceTaskFilter==="all"||(workspaceTaskFilter==="personal"?t.project_id===null:t.project_id===workspaceTaskFilter))
       .filter(t =>
         filter === "all" ||
         (filter === "done" ? t.done : !t.done)
       )
       .forEach(t => {
         const row = document.createElement("div");
-        row.className = "task-row" + (t.done ? " completed" : "");
+        row.className = "task-row" + (t.done ? " completed" : "") + (sharedRequested?" workspace-task-row":"");
 
         const check = document.createElement("input");
         check.type = "checkbox";
         check.className = "task-check";
         check.checked = t.done;
-        check.setAttribute("aria-label", "Отметить задачу выполненной");
+        check.setAttribute("aria-label", "Отметить задачу выполненной");if(sharedRequested)check.disabled=!workspaceEditable();
 
         check.addEventListener("change", async () => {
           if (!currentUser) return;
 
+          if(sharedRequested){const done=check.checked;check.checked=t.done;await workspaceChange(workspaceView?.revision,{action:"task_patch",id:t.id,patch:{done}});return;}
           const previousValue = t.done;
           t.done = check.checked;
           check.disabled = true;
@@ -1571,6 +1636,16 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
         tag.textContent = t.done ? "Готово" : (t.tag || "Новая");
 
         row.append(check, copy, tag);
+        if(sharedRequested){
+          const details=document.createElement("small");const p=projects.find(x=>x.id===t.project_id);details.textContent=[p?.name||"Личная задача",["Низкий","Обычный","Высокий","Критический"][t.priority],t.deadline].filter(Boolean).join(" · ");copy.append(details);
+          const actions=document.createElement("div");actions.className="workflow-actions";
+          const add=(name,action,disabled=false)=>{const b=document.createElement("button");b.type="button";b.className="outline-btn";b.textContent=name;b.disabled=disabled;b.addEventListener("click",action);actions.append(b);};
+          add("Изменить",()=>workspaceTaskDialog(t),!workspaceEditable());
+          add("Удалить",()=>{if(confirm("Удалить задачу с сервера?"))void workspaceChange(workspaceView.revision,{action:"task_delete",id:t.id,confirmed:true},"Задача удалена.");},!workspaceEditable());
+          const order=tasks.filter(x=>x.project_id===t.project_id).map(x=>x.id),at=order.indexOf(t.id);
+          for(const [label,step] of [["↑",-1],["↓",1]])add(label,()=>{const ids=[...order];[ids[at],ids[at+step]]=[ids[at+step],ids[at]];void workspaceChange(workspaceView.revision,{action:"task_reorder",projectId:t.project_id,ids});},!workspaceEditable()||at+step<0||at+step>=order.length);
+          row.append(actions);
+        }
         list.appendChild(row);
       });
 
@@ -1593,12 +1668,14 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
       p.textContent = "В этой категории пока нет задач.";
       list.appendChild(p);
     }
+    workspaceStatus();
   };
 
   $("#taskFilter").addEventListener("change", renderTasks);
 
   // Создание задачи в Supabase
   $("#addTask").addEventListener("click", () => {
+    if(sharedRequested){workspaceTaskDialog(null,workspaceTaskFilter!=="all"&&workspaceTaskFilter!=="personal"?workspaceTaskFilter:null);return;}
     openDialog(
       "Новая задача",
       "Добавь небольшой следующий шаг.",
@@ -1661,7 +1738,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
   });
   function openDialog(title,text,confirmLabel,onConfirm,fields=[]){
     const d=$("#appDialog");$("#dialogTitle").textContent=title;$("#dialogText").textContent=text;$("#dialogConfirm").textContent=confirmLabel;const box=$("#dialogFields");box.innerHTML="";
-    fields.forEach(f=>{const wrap=document.createElement("div");wrap.className="dialog-field";const label=document.createElement("label");label.textContent=f.label;label.htmlFor=f.id;const input=document.createElement(f.multiline?"textarea":"input");input.id=f.id;input.placeholder=f.placeholder||"";if(f.multiline)input.rows=3;wrap.append(label,input);box.appendChild(wrap);});
+    fields.forEach(f=>{const wrap=document.createElement("div");wrap.className="dialog-field";const label=document.createElement("label");label.textContent=f.label;label.htmlFor=f.id;const input=document.createElement(f.options?"select":f.multiline?"textarea":"input");input.id=f.id;if(f.options){for(const item of f.options){const opt=document.createElement("option");opt.value=item.value;opt.textContent=item.label;input.append(opt);}}else{input.placeholder=f.placeholder||"";if(f.multiline)input.rows=3;else if(f.type)input.type=f.type;if(f.maxLength)input.maxLength=f.maxLength;}if(f.value!=null)input.value=f.value;wrap.append(label,input);box.appendChild(wrap);});
         $("#dialogConfirm").onclick = async (e) => {
       e.preventDefault();
       const button = $("#dialogConfirm");
@@ -1721,15 +1798,16 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     if (assurance.nextLevel === "aal2" && assurance.currentLevel !== "aal2") { window.location.href = "auth.html"; return; }
     currentUser = session.user;
     renderSidebarProfile(currentUser);
-    await loadProjectsAndTasks();
-    
     if(sharedRequested){
       const {createSharedHistoryClient}=await import('./shared-history-client.mjs');
       const {createNativeMultiClient}=await import('./shared-native-multi-client.mjs');
-      sharedSync=await createSharedHistoryClient(supabase,{enabled:true,onInvalidate:()=>{resetComparison(true);chats=[];activeChatId=null;sharedMultiRows=[];sharedMultiCaps=null;sharedMultiCatalog=[];nativeMultiState=null;currentMultiChatId=null;multiSending=false;multiOpening=false;multiFiles.clear();multiFiles.lock(false);multiResearch.lock(false);$('#multiMessageInput').disabled=false;$('#multiChatForm button[type="submit"]').disabled=false;$('#multiMessages').replaceChildren();$('#multiChatList').replaceChildren();renderHistory();renderChat();}});
-      sharedMulti=createNativeMultiClient(sharedSync.nativeMulti,{transport:sharedSync,owner:currentUser.id});activeChatId=null;await reloadSharedHistory();await loadLatestMultiChat();return;
+      const {createCanonicalWorkspaceClient}=await import('./shared-workspace-client.mjs');
+      sharedSync=await createSharedHistoryClient(supabase,{enabled:true,onInvalidate:()=>{resetComparison(true);workspaceClient=null;workspaceView=null;workspaceState='refresh_required';workspacePending=false;workspaceBusy=false;projects=[];tasks=[];if($('#appDialog').open)$('#appDialog').close();renderProjects();renderTasks();chats=[];activeChatId=null;sharedMultiRows=[];sharedMultiCaps=null;sharedMultiCatalog=[];nativeMultiState=null;currentMultiChatId=null;multiSending=false;multiOpening=false;multiFiles.clear();multiFiles.lock(false);multiResearch.lock(false);$('#multiMessageInput').disabled=false;$('#multiChatForm button[type="submit"]').disabled=false;$('#multiMessages').replaceChildren();$('#multiChatList').replaceChildren();renderHistory();renderChat();}});
+      sharedMulti=createNativeMultiClient(sharedSync.nativeMulti,{transport:sharedSync,owner:currentUser.id});
+      try{workspaceClient=createCanonicalWorkspaceClient(sharedSync,{owner:currentUser.id});await loadProjectsAndTasks();}catch{workspaceState='refresh_required';renderProjects();renderTasks();}
+      activeChatId=null;await reloadSharedHistory();await loadLatestMultiChat();return;
     }
-    await loadLatestMultiChat();
+    await loadProjectsAndTasks();await loadLatestMultiChat();
     
     const { data: chatRows, error: chatError } = await supabase
       .from("ai_chats")

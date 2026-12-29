@@ -1,0 +1,13 @@
+name: Shared canonical workspace web UI candidate
+on:
+  push:
+    branches: ['work/123-canonical-workspace-web-ui-20261229']
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --check app.js && node --test shared-history-client.test.mjs shared-workspace-client.test.mjs shared-native-multi-client.test.mjs
+      - run: npm ci --ignore-scripts && npm test
