@@ -1,5 +1,13 @@
 \set ON_ERROR_STOP on
 \ir canonical-project-context-v3-test.sql
+-- The preceding fixture deliberately left one real logical job running after
+-- proving typed-query isolation. Complete only that synthetic fixture job.
+SET ROLE service_role;
+DO $f$ DECLARE j public.research_jobs;BEGIN
+ SELECT * INTO STRICT j FROM public.research_jobs WHERE request_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaf07';
+ PERFORM public.research_finish_step(j.id,public.research_begin_call(j.id,'search:0',1),'{}','ready','fixture previous ready','[{"label":"S1","url":"https://previous-canonical.fixture.invalid","title":"fixture","content":"synthetic source","published_at":null,"fetched_at":"2026-12-29T12:00:00Z"}]',NULL,1);
+END $f$;
+RESET ROLE;
 SELECT set_config('fixture.requester','11111111-1111-4111-8111-111111111111',false),set_config('fixture.valid_session','yes',false);
 SET ROLE authenticated;
 DO $f$ DECLARE a uuid:='11111111-1111-4111-8111-111111111111';c uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaf20';p uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaf21';r jsonb;BEGIN
