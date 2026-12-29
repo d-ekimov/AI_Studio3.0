@@ -1,0 +1,82 @@
+name: Integrated project files and context (isolated)
+on:
+  push:
+    branches: ['work/156-integrated-project-files-20261229']
+permissions:
+  contents: read
+jobs:
+  web-worker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --check app.js && node --check supabase/functions/project-files/worker.mjs && node --check supabase/functions/project-file-copy/worker.mjs
+      - run: node --test shared-project-files.test.mjs shared-project-file-copy.test.mjs tests/project-file-worker.test.mjs tests/project-file-copy-worker.test.mjs docs/web-interop-preview/selected-project-runtime.test.mjs
+      - run: npm ci --ignore-scripts && npm test
+  ordinary:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: ravdic_projectresearch_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_projectresearch_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node docs/web-interop-preview/project-file-copy-intent-fixture-source.mjs
+      - run: psql -h 127.0.0.1 -U postgres -d ravdic_projectresearch_fixture -v ON_ERROR_STOP=1 -f docs/web-interop-preview/project-file-copy-intent-ordinary-test.sql
+        env:
+          PGPASSWORD: local_fixture_only
+  native:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: ravdic_native_grounded_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_native_grounded_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node docs/web-interop-preview/project-file-copy-intent-fixture-source.mjs
+      - run: node docs/web-interop-preview/native-multi-create-fixture-source.mjs
+      - run: node docs/web-interop-preview/native-multi-research-binding-fixture-source.mjs
+      - run: node docs/web-interop-preview/native-multi-grounded-fixture-source.mjs
+      - run: node docs/web-interop-preview/native-multi-research-history-fixture-source.mjs
+      - run: node docs/web-interop-preview/native-project-fixture-source.mjs
+      - run: psql -h 127.0.0.1 -U postgres -d ravdic_native_grounded_fixture -v ON_ERROR_STOP=1 -f docs/web-interop-preview/project-file-copy-intent-native-test.sql
+        env:
+          PGPASSWORD: local_fixture_only
+  real-ordinary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node docs/web-interop-preview/canonical-workspace-v2-fixture-source.mjs && node docs/web-interop-preview/real-auth-workspace-fixture-source.mjs && node docs/web-interop-preview/project-file-fixture-source.mjs
+      - name: Start disposable official Supabase local stack
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ravdic-local-project-files"
+          cd "$RUNNER_TEMP/ravdic-local-project-files"
+          npx --yes supabase@3.8.0 init > "$RUNNER_TEMP/ravdic-local-init.log" 2>&1
+          npx --yes supabase@3.8.0 start > "$RUNNER_TEMP/ravdic-local-start.log" 2>&1 || { echo "Disposable local stack startup failed"; tail -40 "$RUNNER_TEMP/ravdic-local-start.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]+|sb_(secret|publishable)_[A-Za-z0-9_-]+)/[LOCAL_KEY]/g'; exit 1; }
+          umask 077
+          npx --yes supabase@3.8.0 status -o env > "$RUNNER_TEMP/ravdic-local.env"
+      - name: Install exact local candidate and use actual Auth/PostgREST
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/ravdic-local.env"
+          set +a
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f docs/web-interop-preview/real-project-file-chat-copy-bootstrap.sql
+          node docs/web-interop-preview/real-project-file-chat-copy-rehearsal.mjs
+      - name: Stop disposable stack
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/ravdic-local-project-files" || exit 0
+          npx --yes supabase@3.8.0 stop --no-backup >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/ravdic-local.env"

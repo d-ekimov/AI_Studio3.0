@@ -1,0 +1,46 @@
+name: Project file copy intents (isolated)
+on:
+  push:
+    branches: ['work/150-project-file-copy-intent-20261229']
+permissions:
+  contents: read
+jobs:
+  ordinary:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: ravdic_projectresearch_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_projectresearch_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node docs/web-interop-preview/project-file-copy-intent-fixture-source.mjs
+      - run: psql -h 127.0.0.1 -U postgres -d ravdic_projectresearch_fixture -v ON_ERROR_STOP=1 -f docs/web-interop-preview/project-file-copy-intent-ordinary-test.sql
+        env:
+          PGPASSWORD: local_fixture_only
+  native:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: ravdic_native_grounded_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_native_grounded_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node docs/web-interop-preview/project-file-copy-intent-fixture-source.mjs
+      - run: node docs/web-interop-preview/native-multi-create-fixture-source.mjs
+      - run: node docs/web-interop-preview/native-multi-research-binding-fixture-source.mjs
+      - run: node docs/web-interop-preview/native-multi-grounded-fixture-source.mjs
+      - run: node docs/web-interop-preview/native-multi-research-history-fixture-source.mjs
+      - run: node docs/web-interop-preview/native-project-fixture-source.mjs
+      - run: psql -h 127.0.0.1 -U postgres -d ravdic_native_grounded_fixture -v ON_ERROR_STOP=1 -f docs/web-interop-preview/project-file-copy-intent-native-test.sql
+        env:
+          PGPASSWORD: local_fixture_only
