@@ -1,0 +1,27 @@
+[
+  {
+    "file": "project-memory-v1-candidate.sql",
+    "blob": "a7e7e481df07537f2f7d43cd7ea0b2fa3ec8025b",
+    "end": "COMMIT"
+  },
+  {
+    "file": "project-selected-context-core.sql",
+    "blob": "8a2ed171408da651cfdce9d10d37325540d76caa",
+    "end": "COMMIT"
+  },
+  {
+    "file": "project-selected-ordinary.sql",
+    "blob": "ee7cc6137243909511a4c8d925f61d7b5b050c11",
+    "end": "COMMIT"
+  },
+  {
+    "file": "project-file-registry-draft.sql",
+    "blob": "704a01e6e3fba79120ad34047be16d57b63cec98",
+    "end": "ROLLBACK"
+  },
+  {
+    "file": "project-file-copy-draft.sql",
+    "blob": "260181744fd6c6daf152e62a5aa4fb6e1082b210",
+    "end": "ROLLBACK"
+  }
+]
