@@ -7,6 +7,8 @@ import {mountWebCloudGallery} from './cloud-gallery-preview-ui.mjs';
 import {mountMobileCloudRead} from './mobile-cloud-read-ui.mjs';
 import {mountWebTextCatalog} from './web-text-catalog-ui.mjs';
 import {mountAccountCloudPreview} from './account-cloud-preview-ui.mjs';
+import {createLegacyEnvelopeReader} from './docs/web-interop-preview/legacy-envelope-reader-v2.mjs?v=20261229-059';
+import {mountLegacyEnvelopePreview} from './docs/web-interop-preview/legacy-envelope-ui-v2.mjs?v=20261229-059';
 // Owner-pilot is a compile-time preview, not enabled by query string/local storage.
 const WEB_OWNER_READ_ONLY_PILOT=false;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -50,7 +52,7 @@ export function createOwnerWebPilotGate(client,{enabled=false,walletFetch=global
  async function authorized(){const a=active;return a!==null&&await current(a)&&active===a;}
  return {authorize,authorized,invalidate};
 }
-export function mountOwnerWebPilot(root,client,{enabled=false,mode='studio',document:doc=globalThis.document,gateFactory=createOwnerWebPilotGate,viewFactory=defaultViews,timeoutMs=60000}={}){
+export function mountOwnerWebPilot(root,client,{enabled=false,mode='studio',document:doc=globalThis.document,gateFactory=createOwnerWebPilotGate,viewFactory=defaultViews,timeoutMs=60000,legacyEnabled=false}={}){
  if(!root||!client||enabled!==true||!['studio','account','both'].includes(mode))return null;
  const el=(tag,text)=>{const e=doc.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
  let epoch=0,busy=false,closed=false,controllers=[],sub;
@@ -67,7 +69,7 @@ export function mountOwnerWebPilot(root,client,{enabled=false,mode='studio',docu
    if(r.state==='unavailable'||r.state==='invalid_response'){status.textContent='Не удалось проверить '+last+'. Повторите проверку доступа.';return;}
    if(r.state!=='ok'){status.textContent='Закрытый доступ не подтверждён.';return;}
    // Every view rechecks user/session and its own server authorization when explicitly loaded.
-   controllers=viewFactory(mode,panel,client,doc);panel.hidden=false;status.textContent='Доступ подтверждён. Выберите раздел для просмотра.';
+   controllers=viewFactory(mode,panel,client,doc,{legacyEnabled:legacyEnabled===true});panel.hidden=false;status.textContent='Доступ подтверждён. Выберите раздел для просмотра.';
   }catch{if(mark===epoch){for(const c of controllers)c?.close();controllers=[];panel.replaceChildren();panel.hidden=true;status.textContent='Не удалось подтвердить доступ.';}}
   finally{finished=true;clearTimeout(timer);if(mark===epoch){busy=false;open.disabled=false;}}
  }
@@ -76,14 +78,19 @@ export function mountOwnerWebPilot(root,client,{enabled=false,mode='studio',docu
  const visibility=()=>{if(doc.hidden)clear();};doc.addEventListener?.('visibilitychange',visibility);
  return {clear,close(){if(closed)return;clear();closed=true;sub?.unsubscribe();doc.removeEventListener?.('visibilitychange',visibility);root.hidden=true;}};
 }
-function defaultViews(mode,panel,client,doc){
+export function mountOwnerLegacyHistory(root,client,{enabled=false,document:doc=globalThis.document,readerFactory=createLegacyEnvelopeReader,mount=mountLegacyEnvelopePreview}={}){
+ if(!root||!client||enabled!==true)return null;
+ const api=readerFactory(client,{enabled:true});try{const controller=mount(root,api,{enabled:true,auth:client.auth,document:doc});if(!controller)api?.close();return controller;}catch(e){api?.close();throw e;}
+}
+function defaultViews(mode,panel,client,doc,{legacyEnabled=false}={}){
  const child=()=>{const e=doc.createElement('section');e.className='settings-card';panel.append(e);return e;};
  if(mode==='account')return [mountAccountCloudPreview(child(),{enabled:true,auth:client.auth,document:doc,profile:createProfileReadPreview(client,{enabled:true}),wallet:createOwnWalletReadPreview(client,{enabled:true})})];
  const mounted=[];try{
   if(mode==='both')mounted.push(mountAccountCloudPreview(child(),{enabled:true,auth:client.auth,document:doc,profile:createProfileReadPreview(client,{enabled:true}),wallet:createOwnWalletReadPreview(client,{enabled:true})}));
   mounted.push(mountWebTextCatalog(child(),createWebTextCatalogPreview(client,{enabled:true}),{enabled:true,auth:client.auth,document:doc}));
   mounted.push(mountMobileCloudRead(child(),createCloudReadPreview(client,{enabled:true,editEnabled:false}),{enabled:true,editEnabled:false,auth:client.auth,document:doc}));
-  mounted.push(mountWebCloudGallery(child(),createWebCloudGalleryPreview(client,{enabled:true,writeEnabled:false,baseUrl:client.supabaseUrl,publishableKey:client.supabaseKey}),{enabled:true,writeEnabled:false,auth:client.auth,document:doc}));return mounted;}catch(e){for(const x of mounted)x?.close();throw e;}
+  mounted.push(mountWebCloudGallery(child(),createWebCloudGalleryPreview(client,{enabled:true,writeEnabled:false,baseUrl:client.supabaseUrl,publishableKey:client.supabaseKey}),{enabled:true,writeEnabled:false,auth:client.auth,document:doc}));
+  if(legacyEnabled===true)mounted.push(mountOwnerLegacyHistory(child(),client,{enabled:true,document:doc}));return mounted;}catch(e){for(const x of mounted)x?.close();throw e;}
 }
 if(typeof window!=='undefined'&&WEB_OWNER_READ_ONLY_PILOT){
  const boot=()=>{const client=window.aiStudioSupabase,root=document.querySelector('#ownerWebPilotPreview');if(!client||!root)return false;

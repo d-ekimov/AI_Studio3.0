@@ -1,0 +1,18 @@
+name: Owner legacy web wiring (isolated)
+on:
+  push:
+    branches:
+      - 'work/059-owner-legacy-web-wiring-20261229'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check owner-web-pilot.mjs && node --check owner-preview-bootstrap.mjs
+      - run: node --test docs/web-interop-preview/legacy-envelope-reader-v2.test.mjs docs/web-interop-preview/legacy-envelope-ui-v2.test.mjs docs/web-interop-preview/owner-legacy-history-integration.test.mjs
