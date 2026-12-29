@@ -23,6 +23,9 @@
   const compareResearch = researchUI?.mount($("#comparePrompt").closest(".compare-input"),"compare","multi") || noResearch;
   const multiResearch = researchUI?.mount($("#multiChatForm"),"multi","multi") || noResearch;
   let chatSending = false;
+  // Closed-build flag only; production default is unchanged. No fallback after selecting a shared route.
+  const sharedRequested=window.RAVDIC_SHARED_SYNC_ENABLED===true;
+  let sharedSync=null;
   const pageNames = {chat:"Чат", compare:"Несколько ИИ", multi:"Мульти-ИИ", projects:"Проекты", tasks:"Задачи", models:"Модели"};
     const read = (key, fallback) => {
     try {
@@ -118,7 +121,7 @@ function renderSidebarProfile(user) {
     const list = $("#historyList");
     list.innerHTML = "";
 
-    chats.slice(0, 12).forEach(c => {
+    (sharedRequested?chats:chats.slice(0, 12)).forEach(c => {
       const row = document.createElement("div");
       row.className = "history-row";
 
@@ -129,8 +132,9 @@ function renderSidebarProfile(user) {
       openButton.innerHTML = "<span>◌</span><em></em>";
       $("em", openButton).textContent = c.title || "Новый чат";
 
-      openButton.addEventListener("click", () => {
+      openButton.addEventListener("click", async () => {
         if (chatSending) { toast("Дождись ответа."); return; }
+        if(sharedRequested){await openSharedChat(c.id);return;}
         chatResearch.clear();
         activeChatId = c.id;
         renderChat();
@@ -152,6 +156,10 @@ function renderSidebarProfile(user) {
         );
 
         if (!confirmed) return;
+        if(sharedRequested){
+          if(!sharedSync){toast('Общая история недоступна.');return;}
+          try{const r=await sharedSync.remove(c.id,c.revision,true);await reloadSharedHistory();toast(r.state==='deleted'?'Чат удалён с сервера.':r.state==='deleting'?'Удаление продолжается; можно проверить снова.':'Удаление не подтверждено сервером.');}catch{toast('Удаление не подтверждено сервером.');}return;
+        }
 
         try { await attachmentsUI.removeChatFiles(currentUser.id, "chat", c.id); }
         catch (error) { toast(error.message); return; }
@@ -209,9 +217,55 @@ content.textContent=m.content ?? m.text ?? "";
     });
     box.scrollTop=box.scrollHeight;
     const pending = c?.messages.findLast(m=>m.role==="user");
-    if(pending?.research_job_id&&!c.messages.some(m=>m.role==="assistant"&&m.research_job_id===pending.research_job_id))chatResearch.offerResume(pending.research_job_id,(_,newAnswer)=>resumeChatResearch(c,pending,newAnswer));
+    if(!sharedRequested&&pending?.research_job_id&&!c.messages.some(m=>m.role==="assistant"&&m.research_job_id===pending.research_job_id))chatResearch.offerResume(pending.research_job_id,(_,newAnswer)=>resumeChatResearch(c,pending,newAnswer));
   };
   const persistChats=()=>{renderHistory();};
+  async function reloadSharedHistory(){
+    if(!sharedSync)throw Error('Shared history unavailable');
+    const before=new Map(chats.map(c=>[c.id,c])),rows=await sharedSync.listAll();
+    chats=rows.filter(r=>r.state!=='deleted').map(r=>{
+      if(r.state==='deleting')return {...r,title:'Удаление…',messages:[]};
+      const old=before.get(r.id);return {...r,messages:old?.revision===r.revision&&old.state==='active'?old.messages:[]};
+    });
+    if(activeChatId&&!chats.some(c=>c.id===activeChatId&&c.state==='active'))activeChatId=null;
+    renderHistory();renderChat();
+  }
+  async function applySharedDetail(id){
+    const c=chats.find(x=>x.id===id);if(!c||c.state!=='active')throw Error('Shared chat unavailable');
+    const r=await sharedSync.read(id,c.revision);
+    if(!['ready','empty'].includes(r.state))throw Error(r.state);
+    if(!chats.includes(c)||c.revision!==r.revision)throw Error('Shared chat changed');
+    Object.assign(c,r.chat,{messages:r.messages.map(m=>({...m,model:modelLabels[c.model]||c.model}))});
+    activeChatId=id;renderChat();renderHistory();go('chat');
+  }
+  async function openSharedChat(id){
+    if(!sharedSync){toast('Общая история недоступна.');return;}
+    chatSending=true;try{chatResearch.clear();await reloadSharedHistory();if(chats.find(c=>c.id===id)?.state==='deleting'){toast('Удаление продолжается.');return;}await applySharedDetail(id);}catch{toast('Не удалось открыть актуальную переписку. Обнови список.');}finally{chatSending=false;}
+  }
+  function showUnconfirmedSharedAnswer(text){
+    if(typeof text!=='string'||!text.trim())return;
+    const row=document.createElement('div');row.className='message assistant';const content=document.createElement('div');content.className='message-content';content.textContent='Ответ получен, но сохранение не подтверждено. Скопируй его, не отправляя запрос повторно.\n\n'+text;row.appendChild(content);$('#messages').appendChild(row);
+  }
+  async function sendSharedMessage(text,requestedFiles){
+    if(!sharedSync){toast('Общая история недоступна.');return;}
+    if(requestedFiles||chatResearch.mode()!=='off'){toast('В закрытой проверке общей истории вложения и поиск пока не включены.');return;}
+    const input=$('#messageInput'),button=$('#chatForm button[type="submit"]'),selected=$('#modelSelect').value;
+    chatSending=true;button.disabled=true;input.disabled=true;chatFiles.lock(true);chatResearch.lock(true);
+    let uncertainAnswer=null;
+    try{
+      let c=currentChat();
+      if(!c){const created=await sharedSync.create(Array.from(text).slice(0,34).join(''),selected);if(!['saved','replayed'].includes(created.state))throw Error('Чат не создан.');await reloadSharedHistory();activeChatId=created.id;c=currentChat();}
+      if(!c||c.state!=='active')throw Error('Чат недоступен.');
+      const id=c.id,r=await sharedSync.send(id,c.revision,selected,text,'long');
+      if(r.preparedConfirmed||['prepared','claimed','unknown','settled','cancelled','reconcile'].includes(r.state))input.value='';
+      if(r.state==='receipt_unconfirmed'&&r.content)uncertainAnswer=r.content;
+      await reloadSharedHistory();
+      if(chats.some(x=>x.id===id&&x.state==='active'))await applySharedDetail(id);
+      if(r.state==='settled')return;
+      if(r.state==='receipt_unconfirmed'&&r.content)showUnconfirmedSharedAnswer(r.content);
+      toast(r.state==='unknown'||r.state==='claimed'||r.state==='receipt_unconfirmed'?'Ответ ещё не подтверждён сервером. Не отправляй запрос повторно.':r.state==='model_unavailable'?'Модель недоступна; сообщение сохранено.':'Запрос не завершён: проверь актуальную переписку.');
+    }catch(error){if(uncertainAnswer)showUnconfirmedSharedAnswer(uncertainAnswer);toast(error.message||'Общая история недоступна.');}finally{chatSending=false;button.disabled=false;input.disabled=false;chatFiles.lock(false);chatResearch.lock(false);input.focus();}
+  }
 const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;}chatResearch.clear();activeChatId=null;renderChat();renderHistory();go("chat");$("#messageInput").focus();};
   $("#newChat").addEventListener("click",newChat);
   $("#modelSelect").addEventListener("change", () => {
@@ -263,6 +317,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     if (text.length > 12000) { toast("Сообщение слишком длинное: максимум 12000 символов."); return; }
     if(chatResearch.mode()!=="off"&&text.length>500){toast("Для интернет-поиска сократи запрос до 500 символов.");return;}
     if (!currentUser) { toast("Войди в аккаунт."); window.location.href = "auth.html"; return; }
+    if(sharedRequested)return await sendSharedMessage(text,requestedFiles);
     const selected = $("#modelSelect").value;
     const button = $("#chatForm button[type='submit']");
     const input = $("#messageInput");
@@ -303,6 +358,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
   $$(".suggestion").forEach(b=>b.addEventListener("click",()=>sendMessage(b.dataset.prompt)));
   $("#clearHistory").addEventListener("click", () => {
   const clear = async () => {
+    if(sharedRequested){toast('В закрытой проверке удаляй отдельные чаты из списка.');return;}
     if (chatSending) { toast("Дождись ответа."); return; }
     if (!currentUser) {
       toast("Сначала войди в аккаунт.");
@@ -1363,6 +1419,11 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     await loadProjectsAndTasks();
     
     await loadLatestMultiChat();
+    if(sharedRequested){
+      const {createSharedHistoryClient}=await import('./shared-history-client.mjs');
+      sharedSync=await createSharedHistoryClient(supabase,{enabled:true,onInvalidate:()=>{chats=[];activeChatId=null;renderHistory();renderChat();}});
+      activeChatId=null;await reloadSharedHistory();return;
+    }
     
     const { data: chatRows, error: chatError } = await supabase
       .from("ai_chats")
