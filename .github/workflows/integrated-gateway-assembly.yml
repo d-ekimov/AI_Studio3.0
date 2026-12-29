@@ -1,0 +1,13 @@
+name: Integrated public candidate gateway assembly
+on:
+  push:
+    branches: ['work/197-integrated-gateway-assembly-20261230']
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: npm ci
+      - run: node --test integrated-gateway-assembly.test.mjs && npm test
