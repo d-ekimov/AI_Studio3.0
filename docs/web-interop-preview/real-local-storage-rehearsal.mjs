@@ -6,7 +6,7 @@ import {createDeleteStorageTransport} from "./shared-delete-worker.mjs";
 import {hydrateAttachments} from "../../supabase/functions/genapi/attachments.mjs";
 const api=new URL(process.env.API_URL??""),db=new URL(process.env.DB_URL??"");
 for(const u of [api,db])if(!["127.0.0.1","localhost"].includes(u.hostname))throw Error("LOCAL_FIXTURE_ONLY");
-if(api.protocol!=="http:"||db.protocol!=="postgresql:"||!["54321"].includes(api.port)||!["54322"].includes(db.port))throw Error("LOCAL_FIXTURE_PORTS_ONLY");
+if(api.protocol!=="http:"||db.protocol!=="postgresql:"||!["55421"].includes(api.port)||!["55422"].includes(db.port))throw Error("LOCAL_FIXTURE_PORTS_ONLY");
 const service=process.env.SERVICE_ROLE_KEY,anon=process.env.ANON_KEY;if(!service||!anon)throw Error("LOCAL_KEYS_REQUIRED");
 const serviceHeaders={apikey:service,authorization:"Bearer "+service,"content-type":"application/json"};
 const exact=(res,stage)=>{if(!res.ok)throw Error(stage+" HTTP "+res.status);};

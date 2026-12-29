@@ -17,6 +17,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ravdic-local-storage"
           cd "$RUNNER_TEMP/ravdic-local-storage"
           npx --yes supabase@3.8.0 init > "$RUNNER_TEMP/ravdic-local-init.log" 2>&1
+          # Avoid host runner default Supabase port collisions; keep API/DB loopback only.
+          sed -i -E 's/5432([0-9])/5542\1/g' supabase/config.toml
           npx --yes supabase@3.8.0 start > "$RUNNER_TEMP/ravdic-local-start.log" 2>&1 || { echo "Disposable local stack startup failed"; tail -40 "$RUNNER_TEMP/ravdic-local-start.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]+|sb_(secret|publishable)_[A-Za-z0-9_-]+)/[LOCAL_KEY]/g'; exit 1; }
           umask 077
           npx --yes supabase@3.8.0 status -o env > "$RUNNER_TEMP/ravdic-local.env"
