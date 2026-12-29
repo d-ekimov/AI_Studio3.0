@@ -209,7 +209,7 @@ function renderSidebarProfile(user) {
     bar.replaceChildren();
     const add=(name,action,disabled=false)=>{const b=document.createElement("button");b.type="button";b.className="outline-btn";b.textContent=name;b.disabled=disabled;b.addEventListener("click",action);bar.append(b);};
     add(chatProject?"Выбрать другой проект":"Прикрепить проект",()=>chooseChatProject(),chatSending||!sharedSync||!workspaceClient);
-    if(chatProject){const label=document.createElement("span");label.textContent="Проект: "+chatProject.name+" · версия "+chatProject.revision+(chatProject.selection?" · выбранные материалы, память: "+chatProject.selection.memoryIds.length:"");bar.append(label);add("Убрать",()=>{chatProject=null;renderProjectAttachment();},chatSending);}
+    if(chatProject){const label=document.createElement("span");label.textContent="Проект: "+chatProject.name+" · версия "+chatProject.revision+(chatProject.selection?" · выбранные материалы, память: "+chatProject.selection.memoryIds.length:"")+(chatProject.fileIds?.length?" · файлов: "+chatProject.fileIds.length:"");bar.append(label);add("Убрать",()=>{chatProject=null;renderProjectAttachment();},chatSending);}
   }
 
   function setupProjectSelectionPanel({select,rows,revision,transport,capability}){
@@ -236,17 +236,27 @@ function renderSidebarProfile(user) {
     custom.addEventListener("change",()=>void render());select.addEventListener("change",()=>void render());
     return {getSelection(){if(!custom.checked)return null;if(loading||failed)return undefined;const selection={fields:fieldChecks.filter(v=>v.checked).map(v=>v.value),taskIds:taskChecks.filter(v=>v.checked).map(v=>v.value),memoryIds:memoryChecks.filter(v=>v.checked).map(v=>v.value)};if(!selection.fields.length&&!selection.taskIds.length&&!selection.memoryIds.length||selection.taskIds.length>100||selection.memoryIds.length>50)return undefined;return selection;}};
   }
+  function setupProjectFileSelectionPanel({select,rows,revision,transport,enabled}){
+    if(!enabled||!select)return null;
+    const root=$("#dialogFields"),panel=document.createElement("section"),label=document.createElement("label"),toggle=document.createElement("input"),box=document.createElement("div");toggle.type="checkbox";label.append(toggle,document.createTextNode(" Прикрепить выбранные файлы проекта"));panel.append(label,box);root.append(panel);let generation=0,loading=false,failed=false,checks=[];
+    async function render(){const g=++generation;box.replaceChildren();checks=[];failed=false;loading=false;if(!toggle.checked)return;const p=rows.find(x=>x.id===select.value);if(!p){failed=true;return;}loading=true;const status=document.createElement("p");status.textContent="Проверяем файлы…";box.append(status);const alive=()=>$("#appDialog").open&&root.contains(panel)&&sharedSync===transport&&generation===g;
+      try{const r=await transport.fileRead(p.id);if(!alive())return;if(r?.state!=="ready"||r.projectId!==p.id||r.revision!==revision||!Array.isArray(r.files)||r.files.length>100){failed=true;status.textContent="Версия проекта изменилась. Выбери заново.";return;}status.textContent="Копии выбранных файлов останутся в переписке, даже если исходник удалить из проекта. Они передаются модели, не поиску.";
+       for(const f of r.files){if(typeof f.id!=="string"||typeof f.name!=="string"||!Number.isSafeInteger(f.bytes)||f.bytes<1||f.bytes>10485760){failed=true;return;}const l=document.createElement("label"),c=document.createElement("input");c.type="checkbox";c.value=f.id;c.disabled=f.mime==="image/gif";l.append(c,document.createTextNode(" "+f.name+" · "+Math.ceil(f.bytes/1024)+" КБ"+(c.disabled?" (не поддерживается моделью)":"")));box.append(l);checks.push({check:c,bytes:f.bytes});}
+      }catch{if(alive()){failed=true;status.textContent="Файлы не подтверждены.";}}finally{if(alive())loading=false;}}
+    toggle.addEventListener("change",()=>void render());select.addEventListener("change",()=>void render());
+    return {getIds(){if(!toggle.checked)return [];if(loading||failed)return undefined;const selected=checks.filter(x=>x.check.checked);if(selected.length<1||selected.length>4||selected.reduce((sum,x)=>sum+x.bytes,0)>20971520)return undefined;return selected.map(x=>x.check.value);}};
+  }
   async function chooseChatProject(preselected=null){
     if(chatSending||!sharedSync||!workspaceClient)return;const client=sharedSync,owner=currentUser?.id,chat=activeChatId;
-    try{if(!await client.projectCapability()){toast("Прикрепление проектов ещё не включено.");return;}const capability=await client.projectSelectionCapability().catch(()=>null);await loadProjectsAndTasks();
+    try{if(!await client.projectCapability()){toast("Прикрепление проектов ещё не включено.");return;}const capability=await client.projectSelectionCapability().catch(()=>null),copyCap=await client.copyCapability().catch(()=>null);await loadProjectsAndTasks();
       if(sharedSync!==client||currentUser?.id!==owner||activeChatId!==chat||!workspaceEditable())return;
       const revision=workspaceView.revision,rows=projects.slice();
       if(!rows.length){toast("Сначала создай проект.");return;}
       if(preselected!==null&&!rows.some(p=>p.id===preselected)){toast("Проект больше недоступен.");return;}
-      let picker=null;openDialog("Прикрепить проект","По умолчанию модель получит описание, заметки, инструкции и задачи без памяти. Для большого проекта можно явно выбрать материалы. В интернет-поиск попадёт только запрос.","Прикрепить",()=>{
+      let picker=null,filePicker=null;openDialog("Прикрепить проект","По умолчанию модель получит описание, заметки, инструкции и задачи без памяти. Для большого проекта можно явно выбрать материалы. В интернет-поиск попадёт только запрос.","Прикрепить",()=>{
         if(sharedSync!==client||currentUser?.id!==owner||activeChatId!==chat||!workspaceEditable()||workspaceView.revision!==revision){toast("Проекты изменились. Выбери актуальную версию заново.");return false;}
-        const p=rows.find(p=>p.id===$("#chatProjectChoose")?.value);if(!p)return false;const selection=picker?picker.getSelection():null;if(selection===undefined){toast("Выбери материалы и дождись подтверждения памяти.");return false;}chatProject={id:p.id,name:p.name,revision,owner,selection};renderProjectAttachment();return true;
-      },[{id:"chatProjectChoose",label:"Проект",value:preselected||rows[0].id,options:rows.map(p=>({value:p.id,label:p.name+(p.archived?" (архив)":"")}))}]);picker=setupProjectSelectionPanel({select:$("#chatProjectChoose"),rows,revision,transport:client,capability});
+        const p=rows.find(p=>p.id===$("#chatProjectChoose")?.value);if(!p)return false;const selection=picker?picker.getSelection():null;if(selection===undefined){toast("Выбери материалы и дождись подтверждения памяти.");return false;}const fileIds=filePicker?filePicker.getIds():[];if(fileIds===undefined){toast('Выбери от одного до четырёх подтверждённых файлов.');return false;}chatProject={id:p.id,name:p.name,revision,owner,selection,fileIds};renderProjectAttachment();return true;
+      },[{id:"chatProjectChoose",label:"Проект",value:preselected||rows[0].id,options:rows.map(p=>({value:p.id,label:p.name+(p.archived?" (архив)":"")}))}]);picker=setupProjectSelectionPanel({select:$("#chatProjectChoose"),rows,revision,transport:client,capability});filePicker=setupProjectFileSelectionPanel({select:$("#chatProjectChoose"),rows,revision,transport:client,enabled:copyCap?.ordinary===true});
     }catch{toast("Не удалось подтвердить доступ к проектам.");}
   }
   async function showLinkedProjectChats(p){
@@ -268,13 +278,13 @@ function renderSidebarProfile(user) {
   }
   async function chooseMultiProject(preselected=null){
     if(multiSending||multiOpening||!sharedMulti||!workspaceClient||!sharedMultiCaps?.nativeProject){toast("Проекты Мульти-ИИ пока недоступны.");return;}const client=sharedMulti,owner=currentUser?.id,chat=nativeMultiState;
-    try{const transport=sharedSync,capability=await transport.projectSelectionCapability().catch(()=>null);await loadProjectsAndTasks();if(sharedMulti!==client||currentUser?.id!==owner||nativeMultiState!==chat||!workspaceEditable())return;
+    try{const transport=sharedSync,capability=await transport.projectSelectionCapability().catch(()=>null),copyCap=await transport.copyCapability().catch(()=>null);await loadProjectsAndTasks();if(sharedMulti!==client||currentUser?.id!==owner||nativeMultiState!==chat||!workspaceEditable())return;
       const revision=workspaceView.revision,rows=projects.slice();if(!rows.length){toast("Сначала создай проект.");return;}
       if(preselected!==null&&!rows.some(p=>p.id===preselected)){toast("Проект недоступен.");return;}
-      let picker=null;openDialog("Проект Мульти-ИИ","Выбранные модели получат сохранённый контекст; память передаётся только при отдельном выборе. Интернет-поиск получит только текст запроса.","Прикрепить",()=>{
+      let picker=null,filePicker=null;openDialog("Проект Мульти-ИИ","Выбранные модели получат сохранённый контекст; память передаётся только при отдельном выборе. Интернет-поиск получит только текст запроса.","Прикрепить",()=>{
         if(sharedMulti!==client||currentUser?.id!==owner||nativeMultiState!==chat||!workspaceEditable()||workspaceView.revision!==revision){toast("Проекты изменились. Выбери заново.");return false;}
-        const p=rows.find(p=>p.id===$("#multiProjectChoose")?.value);if(!p)return false;const selection=picker?picker.getSelection():null;if(selection===undefined){toast("Выбери материалы и дождись подтверждения памяти.");return false;}multiProject={id:p.id,name:p.name,revision,owner,selection};renderMultiProjectAttachment();return true;
-      },[{id:"multiProjectChoose",label:"Проект",value:preselected||rows[0].id,options:rows.map(p=>({value:p.id,label:p.name+(p.archived?" (архив)":"")}))}]);picker=setupProjectSelectionPanel({select:$("#multiProjectChoose"),rows,revision,transport,capability});
+        const p=rows.find(p=>p.id===$("#multiProjectChoose")?.value);if(!p)return false;const selection=picker?picker.getSelection():null;if(selection===undefined){toast("Выбери материалы и дождись подтверждения памяти.");return false;}const fileIds=filePicker?filePicker.getIds():[];if(fileIds===undefined){toast('Выбери подтверждённые файлы.');return false;}multiProject={id:p.id,name:p.name,revision,owner,selection,fileIds};renderMultiProjectAttachment();return true;
+      },[{id:"multiProjectChoose",label:"Проект",value:preselected||rows[0].id,options:rows.map(p=>({value:p.id,label:p.name+(p.archived?" (архив)":"")}))}]);picker=setupProjectSelectionPanel({select:$("#multiProjectChoose"),rows,revision,transport,capability});filePicker=setupProjectFileSelectionPanel({select:$("#multiProjectChoose"),rows,revision,transport,enabled:copyCap?.multi===true});
     }catch{toast("Не удалось подтвердить проекты.");}
   }
   async function showLinkedNativeProjectChats(p){
@@ -406,7 +416,7 @@ content.textContent=m.projectCard?.text ?? m.content ?? m.text ?? "";
     chatSending=true;button.disabled=true;input.disabled=true;chatFiles.lock(true);chatResearch.lock(true);renderProjectAttachment();
     let uncertainAnswer=null,id=null;
     try{
-      const files=requestedFiles?await chatFiles.preparedFiles():[];
+      const files=requestedFiles?await chatFiles.preparedFiles():[];if(project?.fileIds?.length){if(!confirm('Сохранить отдельные копии выбранных файлов в переписке? При удалении исходников из проекта копии останутся.'))return;files.push(...await sharedSync.projectCopyFiles(project,project.fileIds,'chat',true));}
       if(requestedFiles&&!files.length)throw Error('Файлы не подготовлены. Выбери их снова.');
       let c=currentChat();
       if(!c){const created=await sharedSync.create(Array.from(text).slice(0,34).join(''),selected);if(!['saved','replayed'].includes(created.state))throw Error('Чат не создан.');await reloadSharedHistory();activeChatId=created.id;c=currentChat();}
@@ -1290,10 +1300,10 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
       if(previous&&!previous.legacy)pending=await client.uploadForBranch(previous.chatId,previous.branchId);
       if(!isOwner())return;
       if(pending?.state==='not_found')pending=null;
-      const rich=requestedFiles||!!pending;
+      const rich=requestedFiles||!!pending||!!project?.fileIds?.length;
       if(rich&&!sharedMultiCaps?.richAttachments){toast('Загрузка вложений Мульти-ИИ пока недоступна. Сохрани или отмени старую загрузку.');return;}
       if(pending?.state==='cancelling'){renderNativePending(pending);return;}
-      const files=requestedFiles?await multiFiles.preparedFiles():[];
+      const files=requestedFiles?await multiFiles.preparedFiles():[];if(project?.fileIds?.length){if(!confirm('Сохранить отдельные копии выбранных файлов в обсуждении? При удалении исходников копии останутся.'))return;files.push(...await sharedSync.projectCopyFiles(project,project.fileIds,'multi',true));}
       if(!isOwner())return;
       if(requestedFiles&&!files.length)throw Error('Файлы не подготовлены. Выбери их снова.');
       if(pending?.state==='prepared'&&!files.length){renderNativePending(pending);return;}

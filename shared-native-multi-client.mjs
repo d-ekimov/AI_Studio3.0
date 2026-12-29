@@ -101,7 +101,7 @@ export function createNativeMultiClient(post,{newId=()=>crypto.randomUUID(),tran
    if(JSON.stringify(batch.modelIds)!==JSON.stringify(models))throw Error("Выберите первоначальные модели загрузки или отмените её.");
    if(batch.state==="ready"&&!useExisting)return {uploadPending:true,batch,chatId,branchId,roundId,status:"upload_pending"};
   }
-  if(batch.state==="prepared")batch=await transport.nativeUploadReady(id(batch.batch),files);
+  if(batch.state==="prepared"||batch.state==="ready"&&files.some(f=>f.source))batch=await transport.nativeUploadReady(id(batch.batch),files);
   if(batch.state!=="ready")return {uploadPending:true,batch,chatId,branchId,roundId,status:"upload_pending"};
   if(batch.chatId!==chatId||batch.branchId!==branchId||batch.roundId!==roundId||JSON.stringify(batch.modelIds)!==JSON.stringify(models))throw Error("Загрузка не соответствует раунду.");
   const body={action:binding?"multi-create-project":researchMode?"multi-create-research":"multi-create-with-attachments",clientControlsVersion:1,...researchVersion(),...(binding?{...binding,mode:researchMode}:researchMode?{query:prompt,mode:researchMode,confirmed:true}:{}),chatId,branchId,roundId,attachmentBatch:id(batch.batch),prompt,participants,historyMode:"standard",sharePreviousRounds,discussionMode:sequential?"sequential":"independent"};
