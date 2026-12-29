@@ -116,7 +116,7 @@ DECLARE j public.research_jobs%ROWTYPE;BEGIN
   IF TG_OP='DELETE' THEN RETURN OLD;ELSE RETURN NEW;END IF;
  END IF;
  IF TG_OP='DELETE' THEN RAISE EXCEPTION 'native research receipt cleanup required' USING ERRCODE='42501';END IF;
- IF NEW.job_id IS NULL AND NEW.result IS NULL AND NEW.usage IS NULL AND NEW.step_key=CASE WHEN OLD.step_key='reservation' THEN 'reservation' ELSE 'deleted-history' END AND OLD.status IN('succeeded','failed')
+ IF NEW.job_id IS NULL AND NEW.result IS NULL AND NEW.usage IS NULL AND NEW.step_key=(CASE WHEN OLD.step_key='reservation' THEN 'reservation' ELSE 'deleted-history' END) AND OLD.status IN('succeeded','failed')
  AND (to_jsonb(NEW)-ARRAY['job_id','result','usage','step_key']) IS NOT DISTINCT FROM (to_jsonb(OLD)-ARRAY['job_id','result','usage','step_key'])
  AND ravdic_shared_route_private.native_multi_research_cleanup_context(OLD.job_id,OLD.user_id) THEN RETURN NEW;END IF;
  IF NEW.id IS DISTINCT FROM OLD.id OR NEW.job_id IS DISTINCT FROM OLD.job_id OR NEW.user_id IS DISTINCT FROM OLD.user_id OR NEW.step_key IS DISTINCT FROM OLD.step_key OR NEW.reserved IS DISTINCT FROM OLD.reserved OR OLD.status<>'requested' OR NEW.status NOT IN('succeeded','failed','unknown') THEN RAISE EXCEPTION 'native research receipt immutable' USING ERRCODE='42501';END IF;
