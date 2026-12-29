@@ -15,8 +15,8 @@ DECLARE u uuid;ready boolean;rows jsonb;BEGIN
  u:=ravdic_shared_route_private.assert_metadata_owner(p_expected);
  SELECT chat_profile_ready INTO ready FROM ravdic_shared_route_private.control WHERE singleton;
  IF NOT ready THEN RETURN jsonb_build_object('state','disabled');END IF;
- IF p_chats IS NULL OR cardinality(p_chats)>100 OR array_position(p_chats,NULL) IS NOT NULL OR cardinality(p_chats)<>(SELECT count(DISTINCT id) FROM unnest(p_chats) id) THEN RETURN jsonb_build_object('state','invalid');END IF;
- IF EXISTS(SELECT 1 FROM unnest(p_chats) id WHERE NOT EXISTS(SELECT 1 FROM public.ai_chats c JOIN ravdic_shared_route_private.heads h ON h.chat_id=c.id AND h.user_id=c.user_id WHERE c.id=id AND c.user_id=u AND h.state='active')) THEN RETURN jsonb_build_object('state','not_found');END IF;
+ IF p_chats IS NULL OR cardinality(p_chats)>100 OR array_position(p_chats,NULL) IS NOT NULL OR cardinality(p_chats)<>(SELECT count(DISTINCT ids.chat_id) FROM unnest(p_chats) AS ids(chat_id)) THEN RETURN jsonb_build_object('state','invalid');END IF;
+ IF EXISTS(SELECT 1 FROM unnest(p_chats) AS ids(chat_id) WHERE NOT EXISTS(SELECT 1 FROM public.ai_chats c JOIN ravdic_shared_route_private.heads h ON h.chat_id=c.id AND h.user_id=c.user_id WHERE c.id=ids.chat_id AND c.user_id=u AND h.state='active')) THEN RETURN jsonb_build_object('state','not_found');END IF;
  SELECT coalesce(jsonb_agg(jsonb_build_object('chatId',h.chat_id,'revision',h.revision,'pinned',coalesce(p.pinned,false),'archived',coalesce(p.archived,false),'systemInstructions',coalesce(p.system_instructions,''),'instructionsDispatchReady',false) ORDER BY h.chat_id),'[]'::jsonb) INTO rows FROM ravdic_shared_route_private.heads h LEFT JOIN ravdic_chat_profile_private.profiles p ON (p.owner_id,p.chat_id)=(h.user_id,h.chat_id) WHERE h.user_id=u AND h.chat_id=ANY(p_chats) AND h.state='active';
  RETURN jsonb_build_object('state','ok','rows',rows);
 END $f$;
