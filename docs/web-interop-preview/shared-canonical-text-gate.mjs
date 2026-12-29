@@ -23,17 +23,24 @@ export function createSharedTurnStore({supabaseUrl,anonKey,authorization,service
  return {
   status:(owner,chat,request)=>call("ai_shared_turn_status_v2",{p_expected:owner,p_chat:chat,p_request:request}),
   claim:(owner,session,aal,chat,request)=>call("ai_shared_turn_claim_v2",{p_owner:owner,p_session:session,p_aal:aal,p_chat:chat,p_request:request},true),
-  settle:(owner,chat,request,claim,outcome,response=null)=>call("ai_shared_turn_settle_v2",{p_owner:owner,p_chat:chat,p_request:request,p_claim:claim,p_outcome:outcome,p_response:response},true)
+  settle:(owner,chat,request,claim,outcome,response=null)=>call("ai_shared_turn_settle_v2",{p_owner:owner,p_chat:chat,p_request:request,p_claim:claim,p_outcome:outcome,p_response:response},true),
+  settleGrounded:(owner,chat,request,claim)=>call("ai_shared_research_answer_settle_v2",{p_owner:owner,p_chat:chat,p_request:request,p_claim:claim},true),
+  reconcileGrounded:(owner,session,aal,chat,request)=>call("ai_shared_research_answer_reconcile_v2",{p_owner:owner,p_session:session,p_aal:aal,p_chat:chat,p_request:request},true)
  };
 }
-export async function canonicalTextTurn({body,user,authorization,store,selectModel,makePayload,runProvider,beforeClaim=()=>{}}) {
+export async function canonicalTextTurn({body,user,authorization,store,selectModel,makePayload,runProvider,runGrounded,beforeClaim=()=>{}}) {
  if(!body||typeof body!=="object"||Array.isArray(body)||body.action!=="shared-chat-turn"||Object.keys(body).some(k=>!["action","chatId","requestId"].includes(k))||!uuid.test(body.chatId)||!uuid.test(body.requestId))throw new SharedTurnError(400,"Некорректный запрос синхронизации.");
  const owner=user.id,chat=body.chatId,request=body.requestId;const session=verifiedSessionContext(authorization,owner);
  const status=await store.status(owner,chat,request);const checked=checkedState(status);
- if(checked.state!=="prepared")return checked;
- if(status.researchMode||status.researchId)return {state:"research_answer_pending",revision:checked.revision}; // never redispatch claimed/unknown/settled.
+ const researchId=status.researchId??null,grounded=researchId!==null;
+ if(grounded&&!uuid.test(researchId))throw new SharedTurnError(503,"Исследование не подтверждено.");
+ if(checked.state!=="prepared"){
+  if(grounded&&["claimed","unknown","reconcile"].includes(checked.state)&&typeof store.reconcileGrounded==="function"){try{return checkedState(await store.reconcileGrounded(owner,session.session,session.aal,chat,request));}catch{return checked;}}
+  return checked;
+ }
+ if(status.researchMode&&!grounded)return {state:"research_answer_pending",revision:checked.revision};
  if(typeof status.model!=="string"||!lengthNames.has(status.responseLength))throw new SharedTurnError(503,"Параметры запроса не подтверждены.");
- const model=selectModel(status.model,status.responseLength);if(!model)return {state:"model_unavailable",revision:checked.revision};
+ const model=selectModel(status.model,status.responseLength);if(!model||grounded&&(!model.alias||typeof runGrounded!=="function"||typeof store.settleGrounded!=="function"))return {state:"model_unavailable",revision:checked.revision};
  beforeClaim();
  const claim=await store.claim(owner,session.session,session.aal,chat,request);
  if(claim?.state!=="admitted")return checkedState(claim);
@@ -45,10 +52,20 @@ export async function canonicalTextTurn({body,user,authorization,store,selectMod
  };
  let payload;
  try{
-  if(claim.model!==status.model||claim.responseLength!==status.responseLength||!Array.isArray(claim.messages))throw Error("claim mismatch");
+  if(claim.model!==status.model||claim.responseLength!==status.responseLength||(claim.researchId??null)!==researchId||!Array.isArray(claim.messages))throw Error("claim mismatch");
   payload=await makePayload(claim.messages,model);
  }catch{
   const result=await settle("not_dispatched");return {state:result.state==="cancelled"?"cancelled":"receipt_unconfirmed",...(result.revision?{revision:result.revision}:{})};
+ }
+ if(grounded){
+  let raw=null;
+  try{raw=await runGrounded(payload,model,{researchId,request});}catch{} // receipt may already exist; do not retry either provider operation.
+  let settled;
+  for(let n=0;n<2;n++){try{settled=await store.settleGrounded(owner,chat,request,claim.claim);break;}catch{}}
+  if(settled?.state==="settled"&&Number.isSafeInteger(settled.revision)&&settled.revision>0)return {state:"settled",revision:settled.revision,modelId:model.id};
+  if(typeof raw?.content==="string"&&raw.content.trim()&&raw.content.length<=100000)return {state:"receipt_unconfirmed",content:raw.content,modelId:model.id};
+  if(settled?.state==="unknown"||settled?.state==="reconcile")return {state:settled.state};
+  return {state:"receipt_unconfirmed"};
  }
  let answer;
  try{answer=await runProvider(payload,model);if(typeof answer!=="string"||!answer.trim()||answer.length>100000)throw Error("invalid answer");}
