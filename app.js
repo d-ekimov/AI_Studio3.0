@@ -29,7 +29,8 @@
   function closeNormalGallery(){normalGallery?.close();normalGallery=null;const nav=$('#galleryNav');if(nav)nav.hidden=true;}
   async function initNormalGallery(){if(!sharedRequested||!NORMAL_GALLERY_SYNC_V2||!currentUser)return;const owner=currentUser.id;try{const [{createWebCloudGalleryPreview},{mountWebCloudGallery}]=await Promise.all([import('./cloud-gallery-preview.mjs'),import('./cloud-gallery-preview-ui.mjs')]);if(currentUser?.id!==owner)return;const api=createWebCloudGalleryPreview(supabase,{enabled:true,writeEnabled:NORMAL_GALLERY_WRITE_V2,syncV2:true,baseUrl:supabase.supabaseUrl,publishableKey:supabase.supabaseKey});const cap=await api.capability();if(currentUser?.id!==owner||!cap.enabled){api.close();return;}normalGallery=mountWebCloudGallery($('#normalCloudGallery'),api,{enabled:true,writeEnabled:cap.writeEnabled,auth:supabase.auth});if(normalGallery)$('#galleryNav').hidden=false;}catch{closeNormalGallery();}}
   let sharedSync=null,sharedMulti=null,nativeMultiState=null,sharedMultiRows=[],sharedMultiCaps=null,sharedMultiCatalog=[];
-  const CHAT_PROFILE_CANDIDATE=false,CHAT_MEMORY_CANDIDATE=false;
+  const CHAT_PROFILE_CANDIDATE=false,CHAT_MEMORY_CANDIDATE=false,BRANCH_PICKER_CANDIDATE=false;
+  let branchPickerModule=null;
   let chatSettingsModule=null,chatProfiles=null,showArchivedChats=false,chatSettingsBusy=false;
   function clearChatSettings(){chatProfiles=null;showArchivedChats=false;chatSettingsBusy=false;$('#chatSettingsBar')?.replaceChildren();$('#chatArchiveToggle')?.remove();}
 
@@ -321,6 +322,7 @@ function renderSidebarProfile(user) {
   const renderChat = () => {
     renderProjectAttachment();renderChatSettings();
     const c=currentChat(); const box=$("#messages");box.innerHTML="";
+    if(c?.branchRequired){$("#welcomeCard").style.display="none";$("#suggestions").style.display="none";const info=document.createElement("p");info.textContent="Эта переписка содержит ветви. Общий список сообщений отключён, чтобы не смешивать ветви.";box.append(info);if(BRANCH_PICKER_CANDIDATE&&branchPickerModule){const b=document.createElement("button");b.type="button";b.className="outline-btn";b.textContent="Выбрать ветвь";b.disabled=chatSending;b.addEventListener("click",()=>showChatBranches(c));box.append(b);}return;}
     $("#welcomeCard").style.display=c&&c.messages.length?"none":"flex";
     $("#suggestions").style.display=c&&c.messages.length?"none":"grid";
     if(c) c.messages.forEach(m=>{
@@ -346,7 +348,7 @@ content.textContent=m.projectCard?.text ?? m.content ?? m.text ?? "";
     const before=new Map(chats.map(c=>[c.id,c])),rows=await sharedSync.listAll();
     chats=rows.filter(r=>r.state!=='deleted').map(r=>{
       if(r.state==='deleting')return {...r,title:'Удаление…',messages:[]};
-      const old=before.get(r.id);return {...r,messages:old?.revision===r.revision&&old.state==='active'?old.messages:[]};
+      const old=before.get(r.id);return {...r,branchRequired:old?.branchRequired===true,messages:old?.revision===r.revision&&old.state==='active'&&!old.branchRequired?old.messages:[]};
     }).sort((a,b)=>(Date.parse(b.updated_at)||0)-(Date.parse(a.updated_at)||0));
     if(activeChatId&&!chats.some(c=>c.id===activeChatId&&c.state==='active'))activeChatId=null;
     chatProfiles=null;
@@ -356,6 +358,7 @@ content.textContent=m.projectCard?.text ?? m.content ?? m.text ?? "";
   async function applySharedDetail(id){
     const c=chats.find(x=>x.id===id);if(!c||c.state!=='active')throw Error('Shared chat unavailable');
     const r=await sharedSync.read(id,c.revision);
+    if(r?.state==='branch_required'){if(!chats.includes(c)||c.revision!==r.revision)throw Error('Shared chat changed');c.branchRequired=true;c.messages=[];activeChatId=id;renderChat();renderHistory();go('chat');return;}
     if(!['ready','empty'].includes(r.state))throw Error(r.state);
     if(!chats.includes(c)||c.revision!==r.revision)throw Error('Shared chat changed');
     Object.assign(c,r.chat,{messages:r.messages.map(m=>({...m,model:modelLabels[c.model]||c.model}))});
@@ -421,6 +424,21 @@ content.textContent=m.projectCard?.text ?? m.content ?? m.text ?? "";
       for(const note of view.notes){const row=document.createElement("section"),title=document.createElement("strong"),body=document.createElement("p");title.textContent=(note.pinned?"📌 ":"")+chatSettingsModule.CHAT_NOTE_KINDS[note.kind];body.textContent=note.content;row.append(title,body);root.append(row);add(row,"Изменить",()=>closeThen(()=>editChatMemory(c,note)));add(row,"Удалить",()=>{if(confirm("Удалить запись памяти с сервера?"))closeThen(()=>changeChatSetting(c,"memory","delete",{id:note.id}));});}
     }catch{if(alive())toast("Память не подтверждена сервером. Обнови чат.");}
   }
+  async function showChatBranches(chat){
+    if(!BRANCH_PICKER_CANDIDATE||!branchPickerModule||chat!==currentChat()||chatSending||$("#appDialog").open)return;
+    const transport=sharedSync,owner=currentUser?.id,revision=chat.revision,dialog=$("#appDialog"),alive=()=>sharedSync===transport&&currentUser?.id===owner&&currentChat()===chat&&chat.revision===revision&&!chatSending;
+    try{const rows=await branchPickerModule.listBranches(transport,chat);if(!alive()||dialog.open)return;if(!rows?.length){toast("Ветви пока недоступны.");return;}
+      openDialog("Ветви переписки","Выбор показывает только историю выбранной ветви. Отправка и создание ветвей пока закрыты.","Закрыть",()=>{});
+      const root=$("#dialogFields"),token=crypto.randomUUID();dialog.dataset.chatBranch=token;const select=document.createElement("select"),box=document.createElement("section"),status=document.createElement("p"),nav=document.createElement("div");select.setAttribute("aria-label","Ветвь переписки");for(const b of rows){const o=document.createElement("option");o.value=b.id;o.textContent="· ".repeat(b.depth)+b.label+" ("+b.messageCount+")";select.append(o);}root.append(select,status,box,nav);
+      let epoch=0;const still=()=>alive()&&dialog.open&&dialog.dataset.chatBranch===token&&root.contains(box);
+      async function page(after=0){const id=select.value,branch=rows.find(b=>b.id===id);if(!branch||!still())return;const g=++epoch;box.replaceChildren();nav.replaceChildren();status.textContent="Проверяем ветвь…";
+        try{const r=await branchPickerModule.readBranchPage(transport,chat,branch,after);if(!still()||g!==epoch||select.value!==id)return;status.textContent="Сообщения "+(branch.messageCount?after+1:0)+"–"+(after+r.messages.length)+" из "+branch.messageCount;
+          for(const m of r.messages){const row=document.createElement("article"),name=document.createElement("strong"),body=document.createElement("p");name.textContent=m.role==="user"?"Пользователь":"ИИ";body.textContent=m.content;row.append(name,body);if(m.attachmentCount||m.citationCount){const note=document.createElement("small");note.textContent="Вложения: "+m.attachmentCount+" · источники: "+m.citationCount;row.append(note);}box.append(row);}
+          const button=(label,value)=>{const b=document.createElement("button");b.type="button";b.className="outline-btn";b.textContent=label;b.addEventListener("click",()=>void page(value));nav.append(b);};if(after>0)button("Назад",Math.max(0,after-20));if(r.next!==null)button("Далее",r.next);
+        }catch{if(still()&&g===epoch)status.textContent="Ветвь изменилась или недоступна. Закрой и обнови список.";}}
+      dialog.addEventListener("close",()=>{if(dialog.dataset.chatBranch===token){delete dialog.dataset.chatBranch;epoch++;box.replaceChildren();}},{once:true});select.addEventListener("change",()=>void page());await page();
+    }catch{if(alive())toast("Ветви не подтверждены сервером.");}
+  }
   function showUnconfirmedSharedAnswer(text){
     if(typeof text!=='string'||!text.trim())return;
     const row=document.createElement('div');row.className='message assistant';const content=document.createElement('div');content.className='message-content';content.textContent='Ответ получен, но сохранение не подтверждено. Скопируй его, не отправляя запрос повторно.\n\n'+text;row.appendChild(content);$('#messages').appendChild(row);
@@ -470,6 +488,7 @@ content.textContent=m.projectCard?.text ?? m.content ?? m.text ?? "";
     chatSending=true;chatFiles.lock(true);try{const r=await sharedSync.cancelUpload(batch.batch,true);if(r.state==='cancelled')chatFiles.clear();await refreshSharedChat(c.id);toast(r.state==='cancelled'?'Загрузка отменена.':'Отмена ожидает сверки файлов.');}catch{toast('Отмена загрузки не подтверждена.');}finally{chatSending=false;chatFiles.lock(false);renderChat();}
   }
   async function sendSharedMessage(text,requestedFiles){
+    if(currentChat()?.branchRequired){toast("Отправка из ветви пока недоступна.");return;}
     if(!sharedSync){toast('Общая история недоступна.');return;}
     const mode=chatResearch.mode(),project=chatProject;
     if(project&&(project.owner!==currentUser?.id||!workspaceEditable()||workspaceView.revision!==project.revision)){toast('Проект изменился. Выбери актуальную версию заново.');return;}
@@ -2003,6 +2022,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     renderSidebarProfile(currentUser);
     if(sharedRequested){
       if(CHAT_PROFILE_CANDIDATE||CHAT_MEMORY_CANDIDATE)chatSettingsModule=await import('./chat-settings-client.mjs');
+      if(BRANCH_PICKER_CANDIDATE)branchPickerModule=await import('./chat-branch-client.mjs');
       const {createSharedHistoryClient}=await import('./shared-history-client.mjs');
       const {createNativeMultiClient}=await import('./shared-native-multi-client.mjs');
       const {createCanonicalWorkspaceClient}=await import('./shared-workspace-client.mjs');
