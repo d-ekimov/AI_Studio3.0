@@ -1,0 +1,47 @@
+[
+  {
+    "file": "shared-research-binding-candidate.sql",
+    "blob": "0fa095c10ef10e31d675f0ea1fdcbaa26b381d2c",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-grounded-answer-candidate.sql",
+    "blob": "d02adcf77378665d826729be5f10b5e04296b8c8",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-grounded-reconcile-candidate.sql",
+    "blob": "236e05ca7055432a3075c365653cc7069030b2d8",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-cleanup-cancellation-candidate.sql",
+    "blob": "9d2e04511731736e5cc31eca82ffae1b93f36b77",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-turn-for-chat-candidate.sql",
+    "blob": "16036fc60d610badc267505ecdbc0ac6b03d7d71",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-temporary-chat-candidate.sql",
+    "blob": "cccf7d1388e498909918d4ed125aa7779950eba0",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-combined-research-candidate.sql",
+    "blob": "bc741638a5755cda9d9ddb7145d562abab0efdf6",
+    "end": "COMMIT"
+  },
+  {
+    "file": "shared-project-research-candidate.sql",
+    "blob": "25507d421eab42601b17afa7d4c44d8ef034117c",
+    "end": "COMMIT"
+  },
+  {
+    "file": "canonical-project-context-v3-candidate.sql",
+    "blob": "b14eab54a8f5f92216efa19b6629955583c788e0",
+    "end": "COMMIT"
+  }
+]
