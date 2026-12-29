@@ -40,6 +40,7 @@ export async function runDeleteTicket({owner,ticket,store,storage,kind="chat"}){
  if(!uuid.test(owner)||!uuid.test(ticket))return {state:"invalid"};
  let plan;try{plan=await store.plan(owner,ticket);}catch{return {state:"deleting"};}
  if(plan.state==="deleted")return {state:"deleted",revision:plan.revision};
+ if(plan.state==="research_pending")return {state:"research_pending"};
  if(plan.state!=="deleting"||!uuid.test(plan.chat_id)||!Array.isArray(plan.paths)||plan.paths.length>20)return {state:"conflict"};
  if(new Set(plan.paths.map(p=>p.path)).size!==plan.paths.length||plan.paths.some(p=>!exactPath(owner,plan.chat_id,p.path,kind)||!["present","absent"].includes(p.state)))return {state:"conflict"};
  for(const row of plan.paths){

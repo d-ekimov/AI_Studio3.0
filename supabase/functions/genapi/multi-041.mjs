@@ -36,10 +36,10 @@ export function publicRoundForClient(round,legacy) {
 }
 export function publicRound(r){
  const step=r.steps?.[r.currentIndex],failed=r.status==="stopped"&&step?.status==="failed";
- return {id:r.id,chatId:r.chatId,branchId:r.branchId,participants:r.plan.participants,prompt:r.plan.prompt,...(Array.isArray(r.plan.attachments)?{attachments:r.plan.attachments}:{}),...(r.plan.researchMode?{researchMode:r.plan.researchMode}:{}),...(r.researchId?{researchId:r.researchId,researchStatus:r.researchStatus}:{}),
+ return {id:r.id,chatId:r.chatId,branchId:r.branchId,participants:r.plan.participants,prompt:r.plan.prompt,...(Array.isArray(r.plan.attachments)?{attachments:r.plan.attachments}:{}),...(r.plan.researchMode?{researchMode:r.plan.researchMode}:{}),...(r.researchId?{researchId:r.researchId,researchStatus:r.researchStatus,researchCancelRequested:r.researchCancelRequested===true,...(r.researchCancelState?{researchCancelState:r.researchCancelState}:{})}:{}),
  createdAt:r.createdAt,updatedAt:r.updatedAt,status:r.status,replies:r.replies,reason:r.reason??null,
  steps:r.steps,currentIndex:r.currentIndex,stopRequested:r.stopRequested,
- canResume:r.status==="stopped"&&r.reason==="owner_stopped",
+ canResume:r.status==="stopped"&&r.reason==="owner_stopped"&&r.researchCancelRequested!==true&&!(["cancelled","failed","unknown"].includes(r.researchStatus)),
  canRetry:failed,canSkip:failed,canReconcile:r.status==="settlement_unknown"&&step?.status==="unknown"};
 }
 export function createOwnerRuntime041(client,env) {
@@ -76,6 +76,14 @@ export function createOwnerRuntime041(client,env) {
   },
   async claimResearchAnswer({userId,session,aal,roundId,attemptId,jobId,modelId}){
    guard(userId);return await rpc("multi_041_research_answer_claim_v2",{p_owner:userId,p_session:session,p_aal:aal,p_round:roundId,p_attempt:attemptId,p_job:jobId,p_model:modelId});
+  },
+  async cancelResearch({userId,session,aal,roundId,confirmed}){
+   guard(userId);if(confirmed!==true)throw new MultiControlError("consent_required",400);
+   const result=await rpc("multi_041_research_cancel_v2",{p_owner:userId,p_session:session,p_aal:aal,p_round:roundId,p_confirmed:true});
+   if(!["stopped","cancellation_pending"].includes(result?.state)||typeof result.researchId!=="string")throw new MultiControlError("control_conflict",409);
+   const round=await store.load(roundId,userId),research=await rpc("multi_041_research_status_v2",{p_owner:userId,p_session:session,p_aal:aal,p_round:roundId});
+   if(!round||round.userId!==userId||round.id!==roundId||research?.researchId!==result.researchId)throw new MultiControlError("round_scope_mismatch",404);
+   return {...round,...research,researchCancelState:result.state};
   },
   async researchStatus({userId,session,aal,roundId}){
    guard(userId);return await rpc("multi_041_research_status_v2",{p_owner:userId,p_session:session,p_aal:aal,p_round:roundId});
