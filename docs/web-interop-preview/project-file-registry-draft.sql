@@ -186,13 +186,15 @@ DECLARE u uuid;sid uuid;rev bigint;d bytea;f ravdic_shared_route_private.project
 END $f$;
 CREATE FUNCTION public.ai_shared_project_files_read_v1(p_expected uuid,p_project uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
-DECLARE u uuid;rev bigint;data jsonb;BEGIN
+DECLARE u uuid;rev bigint;data jsonb;pending jsonb;sid uuid;BEGIN
  u:=ravdic_shared_route_private.project_file_owner(p_expected);
+ sid:=(auth.jwt()->>'session_id')::uuid;
  PERFORM pg_advisory_xact_lock(hashtextextended(u::text,318));
  IF NOT EXISTS(SELECT 1 FROM public.ai_projects WHERE user_id=u AND id=p_project) THEN RETURN jsonb_build_object('state','not_found');END IF;
  SELECT revision INTO STRICT rev FROM ravdic_shared_route_private.workspace_heads WHERE user_id=u;
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'mime',mime,'bytes',bytes,'createdAt',created_at) ORDER BY created_at,id),'[]'::jsonb) INTO data FROM ravdic_shared_route_private.project_files WHERE user_id=u AND project_id=p_project AND state='active';
- RETURN jsonb_build_object('state','ready','projectId',p_project,'revision',rev,'files',data);
+ SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'mime',mime,'bytes',bytes,'state',state,'canCommit',state='verified' AND session_id=sid) ORDER BY created_at,id),'[]'::jsonb) INTO pending FROM ravdic_shared_route_private.project_files WHERE user_id=u AND project_id=p_project AND state<>'active';
+ RETURN jsonb_build_object('state','ready','projectId',p_project,'revision',rev,'files',data,'pending',pending);
 END $f$;
 REVOKE ALL ON FUNCTION public.ai_shared_project_file_claim_v1(uuid,uuid,text,uuid,uuid),public.ai_shared_project_file_verify_v1(uuid,uuid,text,uuid,uuid,uuid,text,text),public.ai_shared_project_file_commit_v1(uuid,uuid,uuid,bigint,uuid,boolean),public.ai_shared_project_files_read_v1(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
 -- Intentionally no GRANT before worker, deletion, recovery and test completion.
@@ -328,5 +330,21 @@ BEGIN
  EXECUTE replace(body,anchor,patch);
 END $guard$;
 REVOKE ALL ON FUNCTION public.ai_shared_project_file_read_binding_v1(uuid,uuid,text,uuid,uuid),public.ai_shared_project_file_fail_claim_v1(uuid,uuid,text,uuid,uuid,boolean,boolean,uuid,text),public.ai_shared_project_file_cleanup_status_v1(uuid,uuid,text,uuid,uuid),public.ai_shared_project_files_capability_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION public.ai_shared_project_file_observe_upload_v1(p_owner uuid,p_session uuid,p_aal text,p_file uuid,p_claim uuid) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;o storage.objects%ROWTYPE;ready boolean;BEGIN
+ PERFORM ravdic_shared_route_private.assert_service_claim_owner(p_owner,p_session,p_aal);
+ SELECT project_files_ready AND workspace_ready INTO STRICT ready FROM ravdic_shared_route_private.control WHERE singleton FOR SHARE;
+ IF NOT ready OR NOT ravdic_shared_route_private.project_file_bucket_ready() OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(p_owner::text,318));
+ SELECT * INTO f FROM ravdic_shared_route_private.project_files WHERE user_id=p_owner AND id=p_file AND session_id=p_session AND claim_id=p_claim AND state='claimed';
+ IF NOT FOUND THEN RETURN jsonb_build_object('state','not_found');END IF;
+ SELECT * INTO o FROM storage.objects WHERE bucket_id='chat-attachments' AND name=f.object_key;
+ IF NOT FOUND THEN RETURN jsonb_build_object('state','not_found');END IF;
+ IF o.version IS NULL THEN RETURN jsonb_build_object('state','verification_pending');END IF;
+ RETURN jsonb_build_object('state','observed','fileId',f.id,'objectKey',f.object_key,'storageId',o.id,'storageVersion',o.version,'bytes',o.metadata->>'size','mime',o.metadata->>'mimetype');
+END $f$;
+REVOKE ALL ON FUNCTION public.ai_shared_project_file_observe_upload_v1(uuid,uuid,text,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
 
 ROLLBACK;
