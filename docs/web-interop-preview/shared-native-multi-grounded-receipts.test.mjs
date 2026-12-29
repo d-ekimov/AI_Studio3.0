@@ -17,7 +17,7 @@ test("actual groundedChat accepts trusted exact native claim, preserves source c
  const fetcher=async(url,opt)=>{
   if(url.includes("research_jobs?"))return Response.json([{id:job,user_id:owner,status:"ready",mode:"web",query:"fixture",analysis:""}]);
   if(url.includes("rpc/research_answer_claim"))throw Error("generic native claim forbidden");
-  if(url.includes("research_sources?"))return Response.json([{id:"source-id",label:"S1",url:"https://fixture.invalid/source",title:"Threshold",content:source}]);
+  if(url.includes("research_sources?"))return Response.json([{id:"source-id",label:"S1",url:"https://fixture.invalid/source",title:"Threshold",status:"extracted",content:source}]);
   if(url.includes("research_calls?")){receipts.push(JSON.parse(opt.body));return Response.json([]);}throw Error(url);
  };
  const provider=async payload=>{calls++;events.push(calls===1?"draft":"verify");assert.equal(payload.max_tokens,calls===1?512:4096);if(calls===1){assert.ok(JSON.stringify(payload.messages).includes(marker));assert.ok(JSON.stringify(payload.messages).includes(source));}
