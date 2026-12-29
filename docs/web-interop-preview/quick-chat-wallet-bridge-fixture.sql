@@ -71,7 +71,7 @@ INSERT INTO public.ravdic_billing_services VALUES('aaaaaaaa-0000-4000-8000-00000
 INSERT INTO public.ravdic_service_prices VALUES
  ('aaaaaaaa-0000-4000-8000-000000000011','aaaaaaaa-0000-4000-8000-000000000001','RUB','input',clock_timestamp()-interval '1 minute',100),
  ('aaaaaaaa-0000-4000-8000-000000000012','aaaaaaaa-0000-4000-8000-000000000001','RUB','output',clock_timestamp()-interval '1 minute',100);
-INSERT INTO ravdic_quick_chat_private.model_proofs VALUES('grok-4-6','aaaaaaaa-0000-4000-8000-000000000001','grok-4-6',6000,512,'{"input":"aaaaaaaa-0000-4000-8000-000000000011","output":"aaaaaaaa-0000-4000-8000-000000000012"}','{"input":100,"output":100}',repeat('a',64),clock_timestamp()+interval '1 hour',true);
+INSERT INTO ravdic_quick_chat_private.model_proofs VALUES('grok-4-6','aaaaaaaa-0000-4000-8000-000000000001','grok-4-6',6000,100,100,'input','output','{"input":"aaaaaaaa-0000-4000-8000-000000000011","output":"aaaaaaaa-0000-4000-8000-000000000012"}','{"input":100,"output":100}',repeat('a',64),clock_timestamp()+interval '1 hour',true);
 INSERT INTO public.ravdic_wallets VALUES('11111111-1111-4111-8111-111111111111',100,0);
 DO $f$ DECLARE a uuid:='11111111-1111-4111-8111-111111111111';s uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';q uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa11';BEGIN
  IF (public.ai_quick_chat_capability_v1(a,s,'aal2')->>'enabled')::boolean THEN RAISE EXCEPTION 'default enabled';END IF;
@@ -80,6 +80,9 @@ DO $f$ DECLARE a uuid:='11111111-1111-4111-8111-111111111111';s uuid:='aaaaaaaa-
 END $f$;
 UPDATE ravdic_quick_chat_private.control SET enabled=true;
 UPDATE public.ravdic_currencies SET is_enabled=true,spending_enabled=true WHERE currency_code='RUB';
+UPDATE ravdic_quick_chat_private.model_proofs SET max_tokens=101;
+DO $f$ BEGIN IF (public.ai_quick_chat_capability_v1('11111111-1111-4111-8111-111111111111','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1','aal2')->>'enabled')::boolean THEN RAISE EXCEPTION 'output cap exceeds funded proof';END IF;END $f$;
+UPDATE ravdic_quick_chat_private.model_proofs SET max_tokens=100;
 DO $f$ DECLARE a uuid:='11111111-1111-4111-8111-111111111111';b uuid:='22222222-2222-4222-8222-222222222222';s uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';sb uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';q uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa11';r jsonb;cl uuid;h uuid;u uuid;BEGIN
  IF (public.ai_quick_chat_capability_v1(a,s,'aal2')->>'enabled')::boolean IS DISTINCT FROM true THEN RAISE EXCEPTION 'capability missing';END IF;
  BEGIN PERFORM public.ai_quick_chat_reserve_v1(a,sb,'aal2',q,'grok-4-6','grok-4-6',repeat('c',64),40);RAISE EXCEPTION 'foreign session';EXCEPTION WHEN insufficient_privilege THEN NULL;END;

@@ -7,7 +7,8 @@ CREATE TABLE ravdic_quick_chat_private.control(singleton boolean PRIMARY KEY DEF
 INSERT INTO ravdic_quick_chat_private.control DEFAULT VALUES;
 CREATE TABLE ravdic_quick_chat_private.model_proofs(
  model_id text PRIMARY KEY CHECK(model_id~'^[a-z0-9][a-z0-9-]{0,80}$'),service_id uuid NOT NULL REFERENCES public.ravdic_billing_services(service_id),route text NOT NULL CHECK(length(route) BETWEEN 1 AND 100),
- max_input_bytes int NOT NULL CHECK(max_input_bytes BETWEEN 1 AND 24000),max_tokens int NOT NULL CHECK(max_tokens BETWEEN 1 AND 2048),
+ max_input_bytes int NOT NULL CHECK(max_input_bytes BETWEEN 1 AND 24000),max_input_tokens int NOT NULL CHECK(max_input_tokens BETWEEN 1 AND 100000),max_tokens int NOT NULL CHECK(max_tokens BETWEEN 1 AND 2048),
+ input_limit_unit text NOT NULL CHECK(input_limit_unit~'^[a-z0-9_]{1,80}$'),output_limit_unit text NOT NULL CHECK(output_limit_unit~'^[a-z0-9_]{1,80}$' AND output_limit_unit<>input_limit_unit),
  price_ids jsonb NOT NULL CHECK(jsonb_typeof(price_ids)='object'),max_quantities jsonb NOT NULL CHECK(jsonb_typeof(max_quantities)='object'),
  evidence_hash text NOT NULL CHECK(evidence_hash~'^[0-9a-f]{64}$'),verified_until timestamptz NOT NULL,enabled boolean NOT NULL DEFAULT false
 );
@@ -45,6 +46,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
  AND (SELECT count(*) FROM jsonb_object_keys(p.price_ids)) BETWEEN 1 AND 20
  AND (SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(p.price_ids) k)=(SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(p.max_quantities) k)
  AND NOT EXISTS(SELECT 1 FROM jsonb_each(p.max_quantities) j WHERE jsonb_typeof(j.value)<>'number' OR j.value#>>'{}' !~ '^[0-9]{1,9}$')
+ AND p.max_quantities?p.input_limit_unit AND p.max_quantities?p.output_limit_unit
+ AND (p.max_quantities->>p.input_limit_unit)::numeric>=p.max_input_tokens AND (p.max_quantities->>p.output_limit_unit)::numeric>=p.max_tokens
  AND EXISTS(SELECT 1 FROM public.ravdic_billing_services s WHERE s.service_id=p.service_id AND s.product_key='ai_studio' AND s.provider_key='genapi' AND s.model_key=p.model_id AND s.is_enabled)
  AND EXISTS(SELECT 1 FROM public.ravdic_currencies c WHERE c.currency_code='RUB' AND c.is_enabled AND c.spending_enabled)
  AND EXISTS(SELECT 1 FROM ravdic_quick_chat_private.control WHERE singleton AND enabled),false)
