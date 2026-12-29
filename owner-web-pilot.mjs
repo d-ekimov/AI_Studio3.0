@@ -7,8 +7,8 @@ import {mountWebCloudGallery} from './cloud-gallery-preview-ui.mjs';
 import {mountMobileCloudRead} from './mobile-cloud-read-ui.mjs';
 import {mountWebTextCatalog} from './web-text-catalog-ui.mjs';
 import {mountAccountCloudPreview} from './account-cloud-preview-ui.mjs';
-import {createLegacyEnvelopeReader} from './docs/web-interop-preview/legacy-envelope-reader-v2.mjs?v=20261229-059';
-import {mountLegacyEnvelopePreview} from './docs/web-interop-preview/legacy-envelope-ui-v2.mjs?v=20261229-059';
+import {createLegacyEnvelopeReader} from './docs/web-interop-preview/legacy-envelope-reader-v2.mjs?v=20261229-060';
+import {mountLegacyEnvelopePreview} from './docs/web-interop-preview/legacy-envelope-ui-v2.mjs?v=20261229-060';
 // Owner-pilot is a compile-time preview, not enabled by query string/local storage.
 const WEB_OWNER_READ_ONLY_PILOT=false;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

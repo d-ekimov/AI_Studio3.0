@@ -5,8 +5,8 @@ import {mountOwnerWebPilot,mountOwnerLegacyHistory} from '../../owner-web-pilot.
 class El{constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.textContent='';this.hidden=false;}append(...x){this.children.push(...x);}replaceChildren(...x){this.children=x;}setAttribute(){}addEventListener(n,f){this.listeners[n]=f;}click(){return this.listeners.click?.();}}
 const doc={createElement:t=>new El(t),addEventListener(){},removeEventListener(){},hidden:false};
 const find=(n,t)=>n.textContent===t?n:n.children.map(x=>find(x,t)).find(Boolean);
-test('existing owner page remains enabled but new history is compile-time off; explicit flag only',()=>{
- assert.equal(OWNER_PREVIEW_PAGE_ENABLED,true);assert.equal(OWNER_LEGACY_HISTORY_ENABLED,false);
+test('owner-approved page enables history, while public mount defaults remain off; explicit flag only',()=>{
+ assert.equal(OWNER_PREVIEW_PAGE_ENABLED,true);assert.equal(OWNER_LEGACY_HISTORY_ENABLED,true);
  const root=new El('main'),client={auth:{}},calls=[];
  const mount=(a,b,c)=>{calls.push(c);return {clear(){},close(){}};};
  mountOwnerPreviewPage(root,client,{enabled:true,document:doc,mount});assert.equal(calls[0].legacyEnabled,false);

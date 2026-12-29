@@ -1,8 +1,8 @@
-import {mountOwnerWebPilot} from './owner-web-pilot.mjs?v=20261229-059';
+import {mountOwnerWebPilot} from './owner-web-pilot.mjs?v=20261229-060';
 // Deliberately disabled in the release candidate. Enable only in a separately approved exact owner web deployment.
 export const OWNER_PREVIEW_PAGE_ENABLED=true;
-// Disabled until separate owner-only preview approval. Not controlled by query/local storage.
-export const OWNER_LEGACY_HISTORY_ENABLED=false;
+// Owner approved this exact read-only closed-page release. RPC still enforces a single server-side pilot account. No URL/local-storage toggle.
+export const OWNER_LEGACY_HISTORY_ENABLED=true;
 const URL='https://zzjfceazpjpavnyyigek.supabase.co';
 const PUBLIC_KEY='sb_publishable_uZhcc1D66aEzG5xqoe1jcg_Ts7NZI3V';
 export function mountOwnerPreviewPage(root,client,{enabled=false,document:doc=globalThis.document,mount=mountOwnerWebPilot,legacyEnabled=false}={}){
