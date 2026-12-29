@@ -1,0 +1,13 @@
+name: Normal web native Multi controls and compare
+on:
+  push:
+    branches: ['work/091-web-multi-native-controls-20261229']
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --check app.js && node --test shared-history-client.test.mjs shared-history-rich-client.test.mjs shared-native-multi-client.test.mjs shared-independent-compare.test.mjs docs/web-interop-preview/shared-temporary-chat.test.mjs docs/web-interop-preview/shared-multi-bridge.test.mjs
+      - run: npm ci --ignore-scripts && npm test

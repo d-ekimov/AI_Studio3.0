@@ -25,7 +25,7 @@
   let chatSending = false;
   // Closed-build flag only; production default is unchanged. No fallback after selecting a shared route.
   const sharedRequested=window.RAVDIC_SHARED_SYNC_ENABLED===true;
-  let sharedSync=null;
+  let sharedSync=null,sharedMulti=null,nativeMultiState=null,sharedMultiRows=[];
   const pageNames = {chat:"Чат", compare:"Несколько ИИ", multi:"Мульти-ИИ", projects:"Проекты", tasks:"Задачи", models:"Модели"};
     const read = (key, fallback) => {
     try {
@@ -496,11 +496,12 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     answer.classList.remove("muted-answer"); answer.textContent = "Ожидаем ответ GenAPI…";
     round.results[slot] = { status: "running" };
     try {
-      const result = await genapi.chat(model, [{ role: "user", content: round.prompt, ...(round.attachments?.length ? { attachments: round.attachments } : {}) }],{researchId:round.researchId,answerRequestId:round.answerIds?.[slot]||round.messageId});
+      const result = sharedRequested?await sharedSync.compareText(model,round.prompt,round.attemptIds[slot]):await genapi.chat(model, [{ role: "user", content: round.prompt, ...(round.attachments?.length ? { attachments: round.attachments } : {}) }],{researchId:round.researchId,answerRequestId:round.answerIds?.[slot]||round.messageId});
+      if(sharedRequested&&(!['response_ready','receipt_unconfirmed'].includes(result.state)||typeof result.content!=='string')){round.results[slot]={status:result.state==='model_unavailable'?'error':'unknown'};answer.textContent='Ответ не подтверждён. Автоматический повтор отключён.';state.textContent=modelLabels[model]+' · Не подтверждено';return;}
       round.results[slot] = { status: "success", content: result.content };
       answer.textContent = result.content;
       researchUI?.renderAnswer(result,answer);
-      state.textContent = modelLabels[model] + " · Готово за " + Math.ceil((Date.now() - started) / 1000) + " с";
+      state.textContent = modelLabels[model] + " · Готово за " + Math.ceil((Date.now() - started) / 1000) + " с" + (sharedRequested&&result.state==='receipt_unconfirmed'?' · Квитанция не подтверждена; не повторяй запрос':'');
       if (round.chatId) {
         try {
           const { error } = await supabase.from("multi_ai_messages").insert({ chat_id: round.chatId, role: "assistant", model_key: model, speaker: modelLabels[model], content: result.content,...(round.researchId?{research_job_id:round.researchId,citations:result.citations||[]}:{} ) });
@@ -508,7 +509,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
         } catch { round.results[slot].unsaved = true; state.textContent += " · Ответ не сохранён, скопируй его"; }
       }
     } catch (error) {
-      round.results[slot] = { status: "error" };
+      round.results[slot] = { status: sharedRequested ? "unknown" : "error" };
       answer.textContent = error.message || "Не удалось получить ответ.";
       state.textContent = modelLabels[model] + " · Ошибка";
     }
@@ -543,6 +544,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     });
     $("#compareRetry" + slot).addEventListener("click", async () => {
       if (compareBusy || !comparison || comparison.results[slot]?.status !== "error") return;
+      if(sharedRequested){if(!confirm('Запустить новый отдельный запрос? Он может быть оплачен.'))return;comparison.attemptIds[slot]=crypto.randomUUID();}
       if(comparison.researchId){comparison.answerIds||={};comparison.answerIds[slot]=crypto.randomUUID();}
       await executeComparison(comparison, [slot]);
     });
@@ -556,7 +558,8 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
       if(compareResearch.mode()!=="off"&&prompt.length>500)throw new Error("Для интернет-поиска сократи запрос до 500 символов.");
       const models = [$("#compareModel1").value, $("#compareModel2").value];
       if (models[0] === models[1]) { toast("Выбери две разные модели для сравнения."); return; }
-      comparison = { prompt, models, results: {}, attachments: [],messageId:crypto.randomUUID() };
+      if(sharedRequested&&(!sharedSync||compareFiles.count()||compareResearch.mode()!=='off')){toast('В общей проверке сравнения пока доступен только независимый текстовый запрос.');return;}
+      comparison = { prompt, models, results: {}, attachments: [],messageId:crypto.randomUUID(),attemptIds:{1:crypto.randomUUID(),2:crypto.randomUUID()} };
       const requestedCompareFiles=compareFiles.count()>0;
       if (requestedCompareFiles || compareResearch.mode()!=="off") {
         compareBusy = true; compareFiles.lock(true); compareControls().forEach(control => { control.disabled = true; });
@@ -697,6 +700,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     // Загружаем список диалогов Мульти-ИИ
   async function loadMultiChatList() {
     if (!currentUser) return;
+    if(sharedRequested){await loadSharedMultiList();return;}
 
     const list = $("#multiChatList");
 
@@ -793,6 +797,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
 
   // Открываем выбранный диалог
   async function openMultiChat(chatId) {
+    if(sharedRequested){const row=sharedMultiRows.find(x=>x.chat_id===chatId);if(row)await openSharedMulti(row);return;}
     if (multiOpening) return;
     if (multiSending || multiOpening) { toast("Дождись завершения текущего действия."); return; }
     if (!currentUser) return;
@@ -881,6 +886,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
   // Загружаем список и последний диалог
   async function loadLatestMultiChat() {
     if (!currentUser) return;
+    if(sharedRequested){await loadSharedMultiList();if(sharedMultiRows.length)await openSharedMulti(sharedMultiRows[0]);return;}
 
     await loadMultiChatList();
 
@@ -917,6 +923,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     );
 
     if (!confirmed) return;
+    if(sharedRequested){if(sharedMultiRows.some(x=>x.legacy)){toast('Сначала подключи старые диалоги к общей истории.');return;}try{const ids=[...new Set(sharedMultiRows.map(x=>x.chat_id))];if(ids.length)await sharedMulti.remove(ids,true);nativeMultiState=null;currentMultiChatId=null;$('#multiMessages').replaceChildren();await loadSharedMultiList();toast('Диалоги удалены.');}catch{toast('Удаление не подтверждено; проверь незавершённые раунды.');}return;}
 
     try { await attachmentsUI.removeAllChatFiles(currentUser.id, "multi", "multi_ai_chats"); }
     catch (error) { toast(error.message); return; }
@@ -954,7 +961,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
   $("#newMultiChatBtn").addEventListener("click", () => {
     if (multiSending || multiOpening) { toast("Дождись завершения текущего действия."); return; }
     multiResearch.clear();
-    currentMultiChatId = null;
+    nativeMultiState=null;currentMultiChatId = null;if(sharedRequested)multiControlsPanel();
     $("#multiRunStatus").textContent = "Новый диалог. Выбери участников и отправь задачу.";
 
     const box = $("#multiMessages");
@@ -970,6 +977,71 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     loadMultiChatList();
     $("#multiMessageInput").focus();
   });
+
+  function multiControlsPanel(){
+    let el=$('#sharedMultiControls');if(!el){el=document.createElement('div');el.id='sharedMultiControls';$('#multiRunStatus').after(el);}el.replaceChildren();return el;
+  }
+  function nativeControlButton(panel,label,fn,disabled=false){const b=document.createElement('button');b.type='button';b.className='outline-btn';b.textContent=label;b.disabled=disabled;b.addEventListener('click',fn);panel.appendChild(b);}
+  function renderNativeRound(round){
+    const panel=multiControlsPanel();if(!round)return;
+    const status=round.status,active=['ready','claimed','settlement_unknown','stopped','receipt_unconfirmed'].includes(status);
+    $('#multiRunStatus').textContent=status==='completed'?'Обсуждение завершено. История сохранена на сервере.':status==='receipt_unconfirmed'?'Создание раунда не подтверждено. Проверь состояние, не отправляй заново.':status==='settlement_unknown'?'Результат участника не подтверждён. Автоповтор отключён.':'Состояние раунда: '+status;
+    if(active)nativeControlButton(panel,'Проверить состояние',async()=>{if(multiSending)return;try{const r=await sharedMulti.status(round.id);nativeMultiState.round=r;renderNativeRound(r);await refreshNativeMessages();}catch{toast('Сервер не подтвердил состояние.');}},multiSending);
+    if(status==='ready')nativeControlButton(panel,'Продолжить',()=>executeNativeMulti({...round,interrupted:false}),multiSending);
+    if(status==='ready'||status==='claimed')nativeControlButton(panel,'Остановить',async()=>{try{const r=await sharedMulti.control(round,'stop');nativeMultiState.round=r;renderNativeRound(r);}catch{toast('Остановка не подтверждена.');}});
+    if(round.canResume)nativeControlButton(panel,'Возобновить',()=>nativeAction(round,'resume'),multiSending);
+    if(round.canRetry)nativeControlButton(panel,'Повторить участника',()=>nativeAction(round,'retry'),multiSending);
+    if(round.canSkip)nativeControlButton(panel,'Пропустить участника',()=>nativeAction(round,'skip'),multiSending);
+    if(round.canReconcile)nativeControlButton(panel,'Пропустить неподтверждённый ответ',()=>nativeAction(round,'reconcile'),multiSending);
+  }
+  async function nativeAction(round,action){
+    if(multiSending)return;const confirmed=['retry','reconcile'].includes(action)?confirm(action==='retry'?'Запустить новый платный ответ участника?':'Пропустить неподтверждённый ответ и продолжить?'):true;if(!confirmed)return;
+    try{const r=await sharedMulti.control(round,action,confirmed);nativeMultiState.round=r;if(r.status==='ready')await executeNativeMulti(r);else{renderNativeRound(r);await refreshNativeMessages();}}catch{toast('Сервер не подтвердил изменение раунда.');}
+  }
+  function showNativeMessages(messages){
+    const box=$('#multiMessages');box.replaceChildren();for(const m of messages)addMultiMessage(m.speaker||(m.role==='user'?'Ты':m.participant_id),m.content,m.role==='user'?'user':'assistant',[],m);
+  }
+  async function refreshNativeMessages(){const current=nativeMultiState;if(!current||current.legacy)return;const rows=await sharedMulti.restoreAll(current.chatId,current.branchId);if(nativeMultiState!==current)return;showNativeMessages(rows);}
+  async function loadSharedMultiList(){
+    if(!sharedMulti||!currentUser)return;const owner=currentUser.id,list=$('#multiChatList');
+    try{
+      await sharedMulti.capabilities();const [native,legacy]=await Promise.all([sharedMulti.listAll(),supabase.from('multi_ai_chats').select('id,title,updated_at,selected_models,sequential_mode').eq('user_id',owner).order('updated_at',{ascending:false})]);
+      if(currentUser?.id!==owner||!sharedSync)return;if(legacy.error)throw Error('Legacy history unavailable');
+      const nativeIds=new Set(native.map(x=>x.chat_id));sharedMultiRows=[...native,...(legacy.data||[]).filter(x=>!nativeIds.has(x.id)).map(x=>({...x,chat_id:x.id,legacy:true}))];list.replaceChildren();
+      for(const row of sharedMultiRows){const el=document.createElement('div');el.className='multi-chat-row';nativeControlButton(el,(row.title||'Новый диалог')+(row.legacy?' · старая история':''),()=>openSharedMulti(row),multiSending);if(row.legacy)nativeControlButton(el,'Подключить',()=>bindSharedMulti(row),multiSending);else{nativeControlButton(el,'Название',async()=>{const title=prompt('Новое название',row.title||'');if(!title?.trim())return;try{await sharedMulti.rename(row.chat_id,title.trim().slice(0,120));await loadSharedMultiList();}catch{toast('Название не изменено.');}},multiSending);nativeControlButton(el,'×',async()=>{if(!confirm('Удалить диалог с сервера?'))return;try{await sharedMulti.remove([row.chat_id],true);if(currentMultiChatId===row.chat_id){currentMultiChatId=null;nativeMultiState=null;$('#multiMessages').replaceChildren();multiControlsPanel();}await loadSharedMultiList();toast('Диалог удалён.');}catch{toast('Удаление не подтверждено; проверь текущий раунд.');}},multiSending);}list.appendChild(el);}
+      if(!sharedMultiRows.length)list.textContent='Пока нет сохранённых диалогов.';
+    }catch{list.textContent='Общий список Мульти-ИИ не подтверждён сервером.';}
+  }
+  async function bindSharedMulti(row){
+    if(multiSending||multiOpening||!confirm('Подключить этот старый текстовый диалог к общей истории приложения без копирования сообщений?'))return false;
+    try{const r=await sharedSync.bindMulti(row.chat_id,true);if(r.state!=='active'){toast('Этот диалог требует отдельной сверки. Исходная история сохранена.');return false;}await loadSharedMultiList();const mapped=sharedMultiRows.find(x=>!x.legacy&&x.chat_id===r.chatId&&x.branch_id===r.branchId);if(mapped)await openSharedMulti(mapped);return !!mapped;}catch{toast('Подключение не подтверждено.');return false;}
+  }
+  async function openSharedMulti(row){
+    if(multiSending||multiOpening||!currentUser)return;multiOpening=true;multiResearch.clear();const owner=currentUser.id;
+    try{
+      if(row.legacy){await sharedMulti.capabilities();const r=await supabase.from('multi_ai_messages').select('id,role,model_key,speaker,content,created_at,attachments,research_job_id,citations').eq('chat_id',row.chat_id).order('created_at',{ascending:true});if(r.error||currentUser?.id!==owner)throw Error('Legacy history unavailable');await sharedMulti.capabilities();currentMultiChatId=row.chat_id;nativeMultiState={legacy:true,chatId:row.chat_id,row};const box=$('#multiMessages');box.replaceChildren();for(const m of r.data||[])addMultiMessage(m.speaker,m.content,m.role,m.attachments,m);const panel=multiControlsPanel();nativeControlButton(panel,'Подключить к общей истории',()=>bindSharedMulti(row));$('#multiRunStatus').textContent='Старая история сохранена. Для продолжения подключи её к общему серверному маршруту.';return;}
+      currentMultiChatId=row.chat_id;nativeMultiState={chatId:row.chat_id,branchId:row.branch_id,round:null};
+      const {legacyMultiIds}=await import('./shared-native-multi-client.mjs');const selected=row.participants.map(p=>p.modelId);
+      $$('input[name="multiModel"]').forEach(input=>input.checked=selected.includes(legacyMultiIds[input.value]));
+      await refreshNativeMessages();if(row.round_id){const round=await sharedMulti.status(row.round_id);if(currentUser?.id!==owner)return;nativeMultiState.round=round;$("#multiAutoMode").checked=round.discussionMode!=='independent';renderNativeRound(round);}else{multiControlsPanel();$("#multiAutoMode").checked=true;$("#multiRunStatus").textContent='История доступна. Можно начать общий раунд.';}
+    }catch{toast('Не удалось открыть серверную историю Мульти-ИИ.');}finally{multiOpening=false;}
+  }
+  async function executeNativeMulti(round){
+    if(multiSending)return;multiSending=true;const input=$('#multiMessageInput'),button=$('#multiChatForm button[type="submit"]');input.disabled=true;button.disabled=true;multiFiles.lock(true);multiResearch.lock(true);
+    try{nativeMultiState.round=round;renderNativeRound(round);const result=await sharedMulti.run(round,async r=>{nativeMultiState.round=r;renderNativeRound(r);await refreshNativeMessages();});nativeMultiState.round=result;await refreshNativeMessages();}
+    catch{toast('Раунд не подтверждён. Проверь состояние, не отправляй заново.');}
+    finally{multiSending=false;input.disabled=false;button.disabled=false;multiFiles.lock(false);multiResearch.lock(false);await loadSharedMultiList();renderNativeRound(nativeMultiState?.round);}
+  }
+  async function sendSharedMulti(prompt,models,sequential,requestedFiles){
+    if(!sharedMulti||requestedFiles||multiResearch.mode()!=='off'){toast('В закрытой проверке Мульти-ИИ пока доступен общий текстовый раунд.');return;}
+    if(nativeMultiState?.legacy){if(!await bindSharedMulti(nativeMultiState.row))return;}
+    if(nativeMultiState?.round&&['ready','claimed','stopped','settlement_unknown','receipt_unconfirmed'].includes(nativeMultiState.round.status)){toast('Сначала продолжи или проверь прежний раунд.');return;}
+    try{const {multiParticipants}=await import('./shared-native-multi-client.mjs'),participants=multiParticipants(models);
+      const round=await sharedMulti.start({...(nativeMultiState&&!nativeMultiState.legacy?{chatId:nativeMultiState.chatId,branchId:nativeMultiState.branchId}:{}),prompt,participants,sequential,sharePreviousRounds:true});
+      currentMultiChatId=round.chatId;nativeMultiState={chatId:round.chatId,branchId:round.branchId,round};$('#multiMessageInput').value='';
+      if(round.interrupted){renderNativeRound(round);await loadSharedMultiList();return;}await executeNativeMulti(round);
+    }catch(error){toast(error.message||'Раунд не подтверждён.');}
+  }
 
   // Generate one reply per participant; a provider failure never discards other replies.
   async function runMultiDiscussion(chatId, models, sequential, prompt, researchId = null, answerRequestId = null) {
@@ -1043,8 +1115,9 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
       return;
     }
 
-    const sendButton = $("#multiChatForm button[type='submit']");
     const sequential = $("#multiAutoMode").checked;
+    if(sharedRequested){await sendSharedMulti(prompt,selectedModels,sequential,requestedFiles);return;}
+    const sendButton = $("#multiChatForm button[type='submit']");
 
     multiSending = true;
     multiFiles.lock(true);
@@ -1484,12 +1557,13 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     renderSidebarProfile(currentUser);
     await loadProjectsAndTasks();
     
-    await loadLatestMultiChat();
     if(sharedRequested){
       const {createSharedHistoryClient}=await import('./shared-history-client.mjs');
-      sharedSync=await createSharedHistoryClient(supabase,{enabled:true,onInvalidate:()=>{chats=[];activeChatId=null;renderHistory();renderChat();}});
-      activeChatId=null;await reloadSharedHistory();return;
+      const {createNativeMultiClient}=await import('./shared-native-multi-client.mjs');
+      sharedSync=await createSharedHistoryClient(supabase,{enabled:true,onInvalidate:()=>{chats=[];activeChatId=null;sharedMultiRows=[];nativeMultiState=null;currentMultiChatId=null;$('#multiMessages').replaceChildren();$('#multiChatList').replaceChildren();renderHistory();renderChat();}});
+      sharedMulti=createNativeMultiClient(sharedSync.nativeMulti);activeChatId=null;await reloadSharedHistory();await loadLatestMultiChat();return;
     }
+    await loadLatestMultiChat();
     
     const { data: chatRows, error: chatError } = await supabase
       .from("ai_chats")

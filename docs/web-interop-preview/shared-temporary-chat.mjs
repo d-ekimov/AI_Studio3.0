@@ -6,10 +6,10 @@ export function temporaryStore({supabaseUrl,serviceKey,fetcher=fetch}){
  return {claim:(owner,session,aal,request,fingerprint)=>rpc("ai_shared_temporary_claim_v2",{p_owner:owner,p_session:session,p_aal:aal,p_request:request,p_fingerprint:fingerprint}),finish:(owner,request,claim,outcome)=>rpc("ai_shared_temporary_finish_v2",{p_owner:owner,p_request:request,p_claim:claim,p_outcome:outcome})};
 }
 export async function temporaryText({body,user,authorization,store,selectModel,makePayload,runProvider,beforeClaim=()=>{}}){
- if(!body||Object.keys(body).some(k=>!["action","requestId","model","messages","responseLength"].includes(k))||body.action!=="shared-temporary-chat"||!uuid.test(body.requestId)||typeof body.model!=="string"||!["short","medium","long"].includes(body.responseLength)||!Array.isArray(body.messages)||body.messages.some(m=>!m||typeof m!=="object"||Object.keys(m).some(k=>!["role","content"].includes(k))))throw new SharedTurnError(400,"Некорректный временный запрос.");
+ if(!body||Object.keys(body).some(k=>!["action","requestId","model","messages","responseLength"].includes(k))||!["shared-temporary-chat","shared-compare-chat"].includes(body.action)||!uuid.test(body.requestId)||typeof body.model!=="string"||!["short","medium","long"].includes(body.responseLength)||!Array.isArray(body.messages)||body.messages.some(m=>!m||typeof m!=="object"||Object.keys(m).some(k=>!["role","content"].includes(k))))throw new SharedTurnError(400,"Некорректный временный запрос.");
  const owner=user.id,{session,aal}=verifiedSessionContext(authorization,owner),request=body.requestId,model=selectModel(body.model,body.responseLength);if(!model)return {state:"model_unavailable"};
  const payload=await makePayload(body.messages,model);
- const fingerprint=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(payload)))),b=>b.toString(16).padStart(2,"0")).join("");
+ const fingerprint=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify({kind:body.action,payload})))),b=>b.toString(16).padStart(2,"0")).join("");
  beforeClaim();const claim=await store.claim(owner,session,aal,request,fingerprint);
  if(claim?.state!=="admitted"){if(["claimed","unknown","response_ready","request_conflict","denied"].includes(claim?.state))return {state:claim.state};throw new SharedTurnError(503,"Запуск не подтверждён.");}
  if(!uuid.test(claim.claim))throw new SharedTurnError(503,"Запуск не подтверждён.");
