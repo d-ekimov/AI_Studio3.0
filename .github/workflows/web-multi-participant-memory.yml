@@ -1,0 +1,13 @@
+name: Web Multi participant memory editor candidate
+on:
+  push:
+    branches: ['work/195-web-multi-participant-memory-20261230']
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: npm ci
+      - run: node --check app.js && node --test multi-participant-memory-web.test.mjs chat-branch-actions-web.test.mjs && npm test

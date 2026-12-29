@@ -29,7 +29,8 @@
   function closeNormalGallery(){normalGallery?.close();normalGallery=null;const nav=$('#galleryNav');if(nav)nav.hidden=true;}
   async function initNormalGallery(){if(!sharedRequested||!NORMAL_GALLERY_SYNC_V2||!currentUser)return;const owner=currentUser.id;try{const [{createWebCloudGalleryPreview},{mountWebCloudGallery}]=await Promise.all([import('./cloud-gallery-preview.mjs'),import('./cloud-gallery-preview-ui.mjs')]);if(currentUser?.id!==owner)return;const api=createWebCloudGalleryPreview(supabase,{enabled:true,writeEnabled:NORMAL_GALLERY_WRITE_V2,syncV2:true,baseUrl:supabase.supabaseUrl,publishableKey:supabase.supabaseKey});const cap=await api.capability();if(currentUser?.id!==owner||!cap.enabled){api.close();return;}normalGallery=mountWebCloudGallery($('#normalCloudGallery'),api,{enabled:true,writeEnabled:cap.writeEnabled,auth:supabase.auth});if(normalGallery)$('#galleryNav').hidden=false;}catch{closeNormalGallery();}}
   let sharedSync=null,sharedMulti=null,nativeMultiState=null,sharedMultiRows=[],sharedMultiCaps=null,sharedMultiCatalog=[];
-  const CHAT_PROFILE_CANDIDATE=false,CHAT_MEMORY_CANDIDATE=false,BRANCH_PICKER_CANDIDATE=false,BRANCH_MEMORY_UI_CANDIDATE=false,BRANCH_WRITE_UI_CANDIDATE=false;
+  const CHAT_PROFILE_CANDIDATE=false,CHAT_MEMORY_CANDIDATE=false,BRANCH_PICKER_CANDIDATE=false,BRANCH_MEMORY_UI_CANDIDATE=false,BRANCH_WRITE_UI_CANDIDATE=false,MULTI_MEMORY_UI_CANDIDATE=false;
+  let multiMemoryModule=null;
   let branchPickerModule=null;
   let chatSettingsModule=null,chatProfiles=null,showArchivedChats=false,chatSettingsBusy=false;
   function clearChatSettings(){chatProfiles=null;showArchivedChats=false;chatSettingsBusy=false;$('#chatSettingsBar')?.replaceChildren();$('#chatArchiveToggle')?.remove();}
@@ -286,7 +287,40 @@ function renderSidebarProfile(user) {
     bar.replaceChildren();
     const add=(name,action,disabled=false)=>{const b=document.createElement("button");b.type="button";b.className="outline-btn";b.textContent=name;b.disabled=disabled;b.addEventListener("click",action);bar.append(b);};
     add(multiProject?"Выбрать другой проект":"Прикрепить проект",()=>chooseMultiProject(),multiSending||multiOpening||!sharedMultiCaps?.nativeProject||!workspaceClient);
+    if(MULTI_MEMORY_UI_CANDIDATE&&multiMemoryModule&&nativeMultiState&&!nativeMultiState.legacy&&nativeMultiState.round?.id)add("Память участников",()=>showMultiMemory(nativeMultiState),multiSending||multiOpening);
     if(multiProject){const label=document.createElement("span");label.textContent="Проект: "+multiProject.name+" · версия "+multiProject.revision+(multiProject.selection?" · выбранные материалы, память: "+multiProject.selection.memoryIds.length:"");bar.append(label);add("Убрать",()=>{multiProject=null;renderMultiProjectAttachment();},multiSending||multiOpening);}
+  }
+  const multiMemoryScope=current=>({chatId:current.chatId,branchId:current.branchId,roundId:current.round?.id});
+  async function changeMultiMemory(current,view,action,value){
+    if(!MULTI_MEMORY_UI_CANDIDATE||multiSending||multiOpening||nativeMultiState!==current||!current.round?.id)return false;
+    const transport=sharedSync,owner=currentUser?.id,scope=multiMemoryScope(current),alive=()=>sharedSync===transport&&currentUser?.id===owner&&nativeMultiState===current&&current.round?.id===scope.roundId;
+    multiSending=true;renderMultiProjectAttachment();
+    try{const state=await multiMemoryModule.saveMultiMemory(transport,scope,view,action,value,crypto.randomUUID());if(alive())toast(["saved","replayed"].includes(state)?"Память сохранена.":state==="round_pending"?"Дождись завершения раунда.":state==="conflict"?"Память изменилась на другом устройстве. Проверь актуальные записи.":"Изменение не сохранено.");}
+    catch{if(alive())toast("Операция не подтверждена. Проверь память перед повтором.");}
+    finally{if(alive()){multiSending=false;renderMultiProjectAttachment();queueMicrotask(()=>{if(alive()&&!$("#appDialog").open)void showMultiMemory(current);});}}
+    return true;
+  }
+  function editMultiMemory(current,view,note=null){
+    if(nativeMultiState!==current||multiSending||view.roundPending||$("#appDialog").open)return;
+    const kinds=chatSettingsModule.CHAT_NOTE_KINDS,scopeOptions=[{value:"shared",label:"Общая память"},...view.participants.map(p=>({value:p.id,label:"Только "+(p.name||p.id)}))];
+    const initial=note?(note.visibility==="shared"?"shared":note.participantId):"shared",options=note?scopeOptions.filter(x=>x.value===initial):scopeOptions;
+    if(!options.length){toast("Этот участник больше не входит в раунд. Запись можно удалить.");return;}
+    openDialog(note?"Редактировать память":"Новая запись памяти","Личная запись передаётся только выбранному участнику. Общая доступна участникам согласно настройкам истории.","Сохранить",()=>{
+      const selected=$("#multiNoteScope").value;
+      return changeMultiMemory(current,view,"upsert",{id:note?.id||crypto.randomUUID(),visibility:selected==="shared"?"shared":"private",participantId:selected==="shared"?null:selected,kind:$("#multiNoteKind").value,content:$("#multiNoteContent").value,pinned:$("#multiNotePinned").value==="yes",enabled:$("#multiNoteEnabled").value==="yes"});
+    },[{id:"multiNoteScope",label:"Кому доступна запись",value:initial,options},{id:"multiNoteKind",label:"Тип",value:note?.kind||"fact",options:Object.entries(kinds).map(([value,label])=>({value,label}))},{id:"multiNoteContent",label:"Содержание (до 1000 байт)",value:note?.content||"",multiline:true,maxLength:1000},{id:"multiNotePinned",label:"Закрепление",value:note?.pinned?"yes":"no",options:[{value:"no",label:"Не закреплять"},{value:"yes",label:"Закрепить"}]},{id:"multiNoteEnabled",label:"Использование в ответах",value:view.contextReady&&note?.enabled?"yes":"no",options:[{value:"no",label:"Только хранить"},...(view.contextReady?[{value:"yes",label:"Включить в контекст"}]:[])]}]);
+  }
+  async function showMultiMemory(current){
+    if(!MULTI_MEMORY_UI_CANDIDATE||!multiMemoryModule||!chatSettingsModule||!current||current.legacy||!current.round?.id||nativeMultiState!==current||multiSending||multiOpening||$("#appDialog").open)return;
+    const transport=sharedSync,owner=currentUser?.id,scope=multiMemoryScope(current),dialog=$("#appDialog"),alive=()=>sharedSync===transport&&currentUser?.id===owner&&nativeMultiState===current&&current.round?.id===scope.roundId&&!multiSending&&!multiOpening;
+    try{const view=await multiMemoryModule.readMultiMemory(transport,scope);if(!alive()||dialog.open)return;if(!view){toast("Память участников пока недоступна.");return;}
+      openDialog("Память участников Мульти-ИИ","Отдельная память каждого участника хранится в этой ветви. Личные записи других участников не передаются.","Закрыть",()=>{});
+      const root=$("#dialogFields"),line=document.createElement("p");line.textContent=view.roundPending?"Раунд не завершён: редактирование закрыто.":view.contextReady?"Можно явно включить запись в контекст.":"Пока записи только сохраняются; использование в ответах выключено.";root.append(line);
+      const add=(parent,label,fn,disabled=false)=>{const b=document.createElement("button");b.type="button";b.className="outline-btn";b.textContent=label;b.disabled=disabled;b.addEventListener("click",()=>{if(alive()&&dialog.open)fn();});parent.append(b);};
+      const closeThen=fn=>{dialog.close();fn();};
+      add(root,"Добавить запись",()=>closeThen(()=>editMultiMemory(current,view)),view.roundPending||view.notes.length>=100);
+      for(const note of view.notes){const row=document.createElement("section"),title=document.createElement("strong"),body=document.createElement("p"),model=view.participants.find(p=>p.id===note.participantId);title.textContent=(note.pinned?"📌 ":"")+(note.visibility==="shared"?"Общая":"Только "+(model?.name||note.participantId))+" · "+chatSettingsModule.CHAT_NOTE_KINDS[note.kind]+(note.enabled?" · включена":" · сохранена");body.textContent=note.content;row.append(title,body);root.append(row);add(row,"Изменить",()=>closeThen(()=>editMultiMemory(current,view,note)),view.roundPending||note.visibility==="private"&&!model);add(row,"Удалить",()=>{if(confirm("Удалить запись памяти с сервера?"))closeThen(()=>changeMultiMemory(current,view,"delete",{id:note.id}));},view.roundPending);}
+    }catch{if(alive())toast("Память участников не подтверждена сервером.");}
   }
   async function chooseMultiProject(preselected=null){
     if(multiSending||multiOpening||!sharedMulti||!workspaceClient||!sharedMultiCaps?.nativeProject){toast("Проекты Мульти-ИИ пока недоступны.");return;}const client=sharedMulti,owner=currentUser?.id,chat=nativeMultiState;
@@ -2069,7 +2103,8 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     currentUser = session.user;
     renderSidebarProfile(currentUser);
     if(sharedRequested){
-      if(CHAT_PROFILE_CANDIDATE||CHAT_MEMORY_CANDIDATE||BRANCH_MEMORY_UI_CANDIDATE||BRANCH_WRITE_UI_CANDIDATE)chatSettingsModule=await import('./chat-settings-client.mjs');
+      if(CHAT_PROFILE_CANDIDATE||CHAT_MEMORY_CANDIDATE||BRANCH_MEMORY_UI_CANDIDATE||BRANCH_WRITE_UI_CANDIDATE||MULTI_MEMORY_UI_CANDIDATE)chatSettingsModule=await import('./chat-settings-client.mjs');
+      if(MULTI_MEMORY_UI_CANDIDATE)multiMemoryModule=await import('./multi-participant-memory-client.mjs');
       if(BRANCH_PICKER_CANDIDATE)branchPickerModule=await import('./chat-branch-client.mjs');
       const {createSharedHistoryClient}=await import('./shared-history-client.mjs');
       const {createNativeMultiClient}=await import('./shared-native-multi-client.mjs');
