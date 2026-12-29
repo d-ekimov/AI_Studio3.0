@@ -118,8 +118,7 @@ BEGIN
  PERFORM ravdic_shared_route_private.assert_service_claim_owner(p_owner,p_session,p_aal);
  SELECT native_multi_attachments_ready INTO STRICT ready FROM ravdic_shared_route_private.control WHERE singleton FOR SHARE;
  IF NOT ready OR NOT ravdic_shared_route_private.bucket_unversioned() OR p_owner IS NULL OR p_chat IS NULL OR p_branch IS NULL OR p_round IS NULL OR p_attempt IS NULL OR p_path IS NULL OR p_name IS NULL OR p_mime IS NULL OR p_size IS NULL OR p_size NOT BETWEEN 1 AND 10485760 THEN RETURN jsonb_build_object('state','denied');END IF;
- IF split_part(p_path,'/',1)<>p_owner::text OR split_part(p_path,'/',2)<>'multi' OR split_part(p_path,'/',3)<>p_chat::text OR p_path!~'^[0-9a-f-]{36}/multi/[0-9a-f-]{36}/[0-9a-f-]{36}\.(png|jpe?g|webp|pdf|txt|csv|docx|xlsx|pptx)
- THEN RETURN jsonb_build_object('state','denied');END IF;
+ IF split_part(p_path,'/',1)<>p_owner::text OR split_part(p_path,'/',2)<>'multi' OR split_part(p_path,'/',3)<>p_chat::text OR p_path!~'^[0-9a-f-]{36}/multi/[0-9a-f-]{36}/[0-9a-f-]{36}\.(png|jpe?g|webp|pdf|txt|csv|docx|xlsx|pptx)$' THEN RETURN jsonb_build_object('state','denied');END IF;
  SELECT * INTO f FROM ravdic_shared_route_private.native_multi_attachments WHERE user_id=p_owner AND chat_id=p_chat AND branch_id=p_branch AND round_id=p_round AND path=p_path AND name=p_name AND mime=p_mime AND size=p_size;
  IF NOT FOUND THEN RETURN jsonb_build_object('state','denied');END IF;
  d:=jsonb_build_object('path',p_path,'name',p_name,'mime',p_mime,'size',p_size);
