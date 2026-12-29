@@ -1,7 +1,7 @@
 name: Native Multi negotiated rich recovery (isolated)
 on:
   push:
-    branches: ['work/102-native-multi-rich-recovery-20261229']
+    branches: ['work/102-native-multi-rich-recovery-20261229','work/220-sync-integrated-activated-regression-20261230']
 permissions:
   contents: read
 jobs:

@@ -1,7 +1,7 @@
 name: Shared canonical workspace exact receipt and concurrent CAS (isolated)
 on:
   push:
-    branches: ['work/122-canonical-workspace-receipt-concurrency-20261229']
+    branches: ['work/122-canonical-workspace-receipt-concurrency-20261229','work/220-sync-integrated-activated-regression-20261230']
 permissions:
   contents: read
 jobs:

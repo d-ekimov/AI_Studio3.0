@@ -1,7 +1,7 @@
 name: Reconciled web release candidate
 on:
   push:
-    branches: ['work/201-reconciled-web-release-candidate-20261230','work/203-web-release-regression-20261230']
+    branches: ['work/201-reconciled-web-release-candidate-20261230','work/203-web-release-regression-20261230','work/220-sync-integrated-activated-regression-20261230']
 permissions:
   contents: read
 jobs:
