@@ -1,0 +1,25 @@
+name: Canonical attachment upload ticket (isolated)
+on:
+  push:
+    branches: ['work/079-shared-upload-ticket-20261229']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: ravdic_upload_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_upload_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --test docs/web-interop-preview/shared-upload-worker.test.mjs
+      - run: psql -h 127.0.0.1 -U postgres -d ravdic_upload_fixture -v ON_ERROR_STOP=1 -f docs/web-interop-preview/shared-upload-ticket-test.sql
+        env:
+          PGPASSWORD: local_fixture_only
