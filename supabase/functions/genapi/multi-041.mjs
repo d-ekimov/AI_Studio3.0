@@ -3,6 +3,7 @@
 import {createMemoryStore} from "./multi-memory-store.mjs";
 import {selectMemory} from "./multi-memory.mjs";
 import {participantMessages} from "./multi-plan.mjs";
+import {canonicalNativeProjectContext} from "./native-project-context.mjs";
 import {correctedModelMatches} from "./text-catalog.mjs";
 const safeRef=v=>typeof v==="string"&&/^[A-Za-z0-9._:/-]{1,160}$/.test(v)?v:null;
 const allowed=(env,u)=>env("GENAPI_MULTI_OWNER_DIRECT")==="true"&&(env("GENAPI_MULTI_PILOT_USER_IDS")||"").split(",").map(x=>x.trim()).includes(u);
@@ -12,6 +13,7 @@ export class MultiControlError extends Error {
 const storageError=error=>{
  const msg=String(error?.message||"");
  if(/^(chat_scope|branch_scope|round_conflict|round_pending|invalid_chats)$/.test(msg))return new MultiControlError(msg,msg.includes("scope")?404:409);
+ if(msg.startsWith("native project history"))return new MultiControlError("client_upgrade_required",409);
  if(msg.startsWith("native research history"))return new MultiControlError("client_upgrade_required",409);
  if(msg.startsWith("native attachment"))return new MultiControlError("attachment_unavailable",409);
  return new MultiControlError("storage_unavailable",503);
@@ -26,20 +28,22 @@ export const roundMap=r=>r?{
 // Never invent a reply or allow that client to advance a round after a skip.
 export function assertLegacyRound(round) {
  const replies=round?.replies,participants=round?.plan?.participants;
- if(roundRequiresResearchHistory(round)||round?.plan?.discussionMode==="independent"||round?.plan?.attachments!==undefined||round?.previous?.some?.(x=>Array.isArray(x.attachments)&&x.attachments.length)||!Array.isArray(replies)||!Array.isArray(participants)||!["ready","claimed","completed","stopped","settlement_unknown"].includes(round.status)||
+ if(roundRequiresProjectHistory(round)||roundRequiresResearchHistory(round)||round?.plan?.discussionMode==="independent"||round?.plan?.attachments!==undefined||round?.previous?.some?.(x=>Array.isArray(x.attachments)&&x.attachments.length)||!Array.isArray(replies)||!Array.isArray(participants)||!["ready","claimed","completed","stopped","settlement_unknown"].includes(round.status)||
    round.currentIndex!==replies.length||replies.length>participants.length||
    replies.some((r,i)=>!r||r.modelId!==participants[i]?.modelId||typeof r.text!=="string"||(r.index!==undefined&&r.index!==i))||
    round.steps?.some(step=>step.status==="skipped"))throw new MultiControlError("client_upgrade_required",409);
 }
 export const roundRequiresResearchHistory=r=>r?.plan?.researchMode!==undefined||r?.previous?.some?.(x=>x.research_job_id!=null||Array.isArray(x.citations)&&x.citations.length>0)===true;
-export function publicRoundForClient(round,legacy,researchHistoryVersion=0) {
+export const roundRequiresProjectHistory=r=>r?.plan?.projectContext!==undefined||r?.previous?.some?.(x=>x.project_context!=null)===true;
+export function publicRoundForClient(round,legacy,researchHistoryVersion=0,projectHistoryVersion=0) {
  if(legacy)assertLegacyRound(round);
  if(roundRequiresResearchHistory(round)&&researchHistoryVersion!==1)throw new MultiControlError("client_upgrade_required",409);
+ if(roundRequiresProjectHistory(round)&&projectHistoryVersion!==1)throw new MultiControlError("client_upgrade_required",409);
  return publicRound(round);
 }
 export function publicRound(r){
  const step=r.steps?.[r.currentIndex],failed=r.status==="stopped"&&step?.status==="failed";
- return {id:r.id,chatId:r.chatId,branchId:r.branchId,participants:r.plan.participants,prompt:r.plan.prompt,discussionMode:r.plan.discussionMode??"sequential",...(Array.isArray(r.plan.attachments)?{attachments:r.plan.attachments}:{}),...(r.plan.researchMode?{researchMode:r.plan.researchMode}:{}),...(r.researchId?{researchId:r.researchId,researchStatus:r.researchStatus,researchCancelRequested:r.researchCancelRequested===true,...(r.researchCancelState?{researchCancelState:r.researchCancelState}:{})}:{}),
+ return {id:r.id,chatId:r.chatId,branchId:r.branchId,participants:r.plan.participants,prompt:r.plan.prompt,...(r.plan.projectContext===undefined?{}:{projectContext:canonicalNativeProjectContext(r.plan.projectContext)}),discussionMode:r.plan.discussionMode??"sequential",...(Array.isArray(r.plan.attachments)?{attachments:r.plan.attachments}:{}),...(r.plan.researchMode?{researchMode:r.plan.researchMode}:{}),...(r.researchId?{researchId:r.researchId,researchStatus:r.researchStatus,researchCancelRequested:r.researchCancelRequested===true,...(r.researchCancelState?{researchCancelState:r.researchCancelState}:{})}:{}),
  createdAt:r.createdAt,updatedAt:r.updatedAt,status:r.status,replies:r.replies,reason:r.reason??null,
  steps:r.steps,currentIndex:r.currentIndex,stopRequested:r.stopRequested,
  canResume:r.status==="stopped"&&r.reason==="owner_stopped"&&r.researchCancelRequested!==true&&!(["cancelled","failed","unknown"].includes(r.researchStatus)),
@@ -69,6 +73,30 @@ export function createOwnerRuntime041(client,env) {
    const round=await store.load(roundId,userId);
    if(!round||round.chatId!==chatId||round.branchId!==branchId)throw new MultiControlError("round_scope_mismatch",404);
    return round;
+  },
+
+  async projectCapabilities({userId,session,aal}){
+   guard(userId);const r=await rpc("multi_041_project_capabilities_v4",{p_owner:userId,p_session:session,p_aal:aal});
+   if(r?.projectHistoryVersion!==1||typeof r.nativeProject!=="boolean")throw new MultiControlError("storage_unavailable",503);return r;
+  },
+  async requiresProjectHistory({userId,chatId,branchId}){
+   guard(userId);const r=await rpc("multi_041_project_history_required_v4",{p_user:userId,p_chat:chatId,p_branch:branchId});if(typeof r!=="boolean")throw new MultiControlError("storage_unavailable",503);return r;
+  },
+  async createRoundProject({userId,session,aal,chatId,branchId,roundId,projectId,workspaceRevision,batch=null,mode=null,plan,confirmed}){
+   guard(userId);if(confirmed!==true||plan?.projectContext!==undefined||plan?.attachments!==undefined||plan?.researchMode!==undefined)throw new MultiControlError("invalid_round");
+   const result=await rpc("multi_041_create_project_v4",{p_owner:userId,p_session:session,p_aal:aal,p_chat:chatId,p_branch:branchId,p_round:roundId,p_project:projectId,p_workspace_revision:workspaceRevision,p_plan:plan,p_batch:batch,p_mode:mode,p_confirmed:true});
+   if(!["created","replayed"].includes(result?.state)){if(["workspace_conflict","request_conflict","not_found","reference_conflict","capacity","deleting","consent_required","invalid"].includes(result?.state))throw new MultiControlError(result.state,409);throw new MultiControlError("storage_unavailable",503);}
+   const round=await store.load(roundId,userId);
+   if(result.roundId!==roundId||result.projectId!==projectId||result.workspaceRevision!==workspaceRevision||!round||round.userId!==userId||round.chatId!==chatId||round.branchId!==branchId||round.plan.prompt!==plan.prompt||round.plan.projectContext?.project?.id!==projectId||round.plan.projectContext?.workspaceRevision!==workspaceRevision||(mode!==null?round.plan.researchMode!==mode||typeof result.researchId!=="string":round.plan.researchMode!==undefined)||(batch!==null?!Array.isArray(round.plan.attachments)||round.plan.attachments.length<1:round.plan.attachments!==undefined))throw new MultiControlError("round_scope_mismatch",404);
+   canonicalNativeProjectContext(round.plan.projectContext);
+   return {...round,...(mode!==null?{researchId:result.researchId,researchStatus:result.researchStatus}:{})};
+  },
+  async restoreProjectMessages({userId,session,aal,chatId,branchId,before=null}){
+   guard(userId);const rows=await rpc("multi_041_restore_project_v4",{p_owner:userId,p_session:session,p_aal:aal,p_chat:chatId,p_branch:branchId,p_before:before,p_limit:21});
+   if(!Array.isArray(rows)||rows.some(r=>!Array.isArray(r.attachments)||r.attachments.length>4||!Array.isArray(r.citations)||r.citations.length>60||r.research_job_id==null&&r.citations.length||r.project_context!=null&&r.role!=="user"))throw new MultiControlError("storage_unavailable",503);
+   const messages=[];let bytes=0;
+   for(const row of rows.slice(0,20)){if(row.project_context!=null)canonicalNativeProjectContext(row.project_context);const cost=new TextEncoder().encode(JSON.stringify(row)).length;if(messages.length&&bytes+cost>420000)break;messages.push(row);bytes+=cost;}
+   return {messages,nextBefore:rows.length>messages.length?messages.at(-1)?.sequence_no??null:null};
   },
   async createRoundResearch({userId,session,aal,chatId,branchId,roundId,batch=null,plan,query,mode,confirmed}){
    guard(userId);if(confirmed!==true||plan?.attachments!==undefined||plan?.researchMode!==undefined)throw new MultiControlError("invalid_round");
@@ -248,11 +276,12 @@ export async function callMultiProvider({fetcher,apiKey,modelId,slug,family,mess
  catch{if(response.ok)return unknown("invalid_provider_response",{httpStatus:response.status,providerRef:safeRef(response.headers?.get?.("x-request-id"))});}
  return classifyReply(response,data,{modelId,slug,family});
 }
-export async function advanceRound041({store,roundId,userId,expectedIndex,reply,authorize,memoryStore,legacyClient=false,researchHistoryVersion=0,prepareRich,researchReady,runGrounded}){
+export async function advanceRound041({store,roundId,userId,expectedIndex,reply,authorize,memoryStore,legacyClient=false,researchHistoryVersion=0,projectHistoryVersion=0,prepareRich,researchReady,runGrounded}){
  let round=await store.load(roundId,userId);
  if(!round)throw new MultiControlError("round_not_found",404);
  if(legacyClient)assertLegacyRound(round);
  if(roundRequiresResearchHistory(round)&&researchHistoryVersion!==1)throw new MultiControlError("client_upgrade_required",409);
+ if(roundRequiresProjectHistory(round)&&projectHistoryVersion!==1)throw new MultiControlError("client_upgrade_required",409);
  const research=round.plan?.researchMode!==undefined;
  if(round.status!=="ready"||Number.isInteger(expectedIndex)&&round.currentIndex!==expectedIndex)return round;
  let researchInfo=null;

@@ -1,0 +1,13 @@
+name: Native Multi canonical project runtime
+on:
+  push:
+    branches: ['work/132-native-project-gateway-runtime-20261229']
+permissions:
+  contents: read
+jobs:
+  js:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --test docs/web-interop-preview/shared-native-project-runtime.test.mjs && node --check /tmp/native-project-gateway-syntax.mjs
+      - run: npm ci --ignore-scripts && npm test
