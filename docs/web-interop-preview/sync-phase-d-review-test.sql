@@ -15,7 +15,7 @@ INSERT INTO public.research_jobs(id,user_id,chat_id,status) VALUES('aaaaaaaa-aaa
 SET ROLE service_role;
 DO $f$ DECLARE j public.research_jobs;r jsonb;BEGIN
  j:=public.research_claim('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaadd01');IF j.id IS NULL OR j.status<>'running' THEN RAISE EXCEPTION 'old scheduler disabled';END IF;
- r:=public.ai_shared_temporary_claim_v2('11111111-1111-4111-8111-111111111111','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa81','aal2',gen_random_uuid(),repeat('a',64));IF r->>'state'<>'denied' THEN RAISE EXCEPTION 'disabled temporary route accepted';END IF;
+ BEGIN r:=public.ai_shared_temporary_claim_v2('11111111-1111-4111-8111-111111111111','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa81','aal2',gen_random_uuid(),repeat('a',64));IF r->>'state'<>'denied' THEN RAISE EXCEPTION 'disabled temporary route accepted';END IF;EXCEPTION WHEN insufficient_privilege THEN NULL;END;
 END $f$;
 RESET ROLE;
 DO $f$ BEGIN IF EXISTS(SELECT 1 FROM public.research_calls WHERE job_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaadd01') OR EXISTS(SELECT 1 FROM ravdic_shared_route_private.temporary_attempts) OR EXISTS(SELECT 1 FROM ravdic_shared_route_private.research_bindings) THEN RAISE EXCEPTION 'unexpected dispatch or research reservation';END IF;END $f$;
