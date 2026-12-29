@@ -37,8 +37,10 @@ BEGIN RETURN ravdic_legacy_envelope_private.assert_owner(p_expected_user)=p_expe
 \ir ../../supabase/drafts/ai-mobile-workspace-primary-v1.sql
 \ir ../../supabase/drafts/ai-mobile-workspace-templates-v1.sql
 \ir shared-route-fence-candidate.sql
+-- Local CLI's postgres is CREATEROLE, not superuser. Grant only the fixture installer role the ability to assign owned functions.
+GRANT ravdic_shared_writer TO postgres WITH SET TRUE;
 \ir shared-canonical-metadata-candidate.sql
-\ir shared-real-text-turn-candidate.sql
+\i /tmp/ravdic-local-real-text-turn.sql
 \ir canonical-workspace-v2-candidate.sql
 \i /tmp/ravdic-workspace-read-write-v2-fixture.sql
 \ir canonical-workspace-import-v2-candidate.sql
