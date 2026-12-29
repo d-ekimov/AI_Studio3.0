@@ -122,15 +122,7 @@ DECLARE k text;v jsonb;BEGIN
    ELSIF k='tag' THEN IF NOT ravdic_shared_route_private.workspace_text(v,80,true) THEN RETURN false;END IF;
    ELSIF k='done' THEN IF jsonb_typeof(v)<>'boolean' THEN RETURN false;END IF;
    ELSIF k='priority' THEN IF jsonb_typeof(v)<>'number' OR v::text!~'^[0-3]$' THEN RETURN false;END IF;
-   ELSIF k='deadline' THEN IF v<>'null'::jsonb AND (jsonb_typeof(v)<>'string' OR (v#>>'{}')!~'^\d{4}-\d{2}-\d{2} OR NOT pg_input_is_valid(v#>>'{}','date')) THEN RETURN false;END IF;
-   ELSIF k='projectId' THEN IF v<>'null'::jsonb AND NOT ravdic_shared_route_private.workspace_uuid(v) THEN RETURN false;END IF;
-   ELSE RETURN false;END IF;
-  ELSE RETURN false;END IF;
- END LOOP;
- RETURN true;
-END $f$;
-REVOKE ALL ON FUNCTION ravdic_shared_route_private.workspace_uuid(jsonb),ravdic_shared_route_private.workspace_text(jsonb,int,boolean),ravdic_shared_route_private.workspace_patch_valid(jsonb,text) FROM PUBLIC,anon,authenticated,service_role;
- OR NOT pg_input_is_valid(v#>>'{}','date')) THEN RETURN false;END IF;
+   ELSIF k='deadline' THEN IF v<>'null'::jsonb AND (jsonb_typeof(v)<>'string' OR (v#>>'{}')!~'^[0-9]{4}-[0-9]{2}-[0-9]{2}$' OR NOT pg_input_is_valid(v#>>'{}','date')) THEN RETURN false;END IF;
    ELSIF k='projectId' THEN IF v<>'null'::jsonb AND NOT ravdic_shared_route_private.workspace_uuid(v) THEN RETURN false;END IF;
    ELSE RETURN false;END IF;
   ELSE RETURN false;END IF;
