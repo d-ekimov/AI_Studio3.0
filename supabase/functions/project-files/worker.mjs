@@ -89,16 +89,19 @@ export function createProjectFilesHandler({env=name=>Deno.env.get(name),fetcher=
    if(action==="download"?(request.method!=="GET"||claim!==null):(request.method!=="POST"||!id(claim)))return out("invalid",400);
    const v=await verifyUser(request,env,fetcher,{allowUnlisted:true});const owner=v.user.id;if(!id(owner))return out("denied",403);
    const args=claimsOf(v.authorization,v.user),service=env("SUPABASE_SERVICE_ROLE_KEY");if(!service)return out("denied",503);
-   const base=v.supabaseUrl.replace(/\/$/,""),secretHeaders={authorization:"Bearer "+service,apikey:service};
+   const endpoint=new URL(v.supabaseUrl),local=env("PROJECT_FILES_LOCAL_FIXTURE")==="true"&&["127.0.0.1","localhost"].includes(endpoint.hostname)&&endpoint.port==="54321";
+   if(endpoint.protocol!=="https:"&&!(local&&endpoint.protocol==="http:")||endpoint.username||endpoint.password||endpoint.pathname!=="/"||endpoint.search||endpoint.hash)return out("denied",503);
+   const base=endpoint.origin,secretHeaders={authorization:"Bearer "+service,apikey:service};
    const rpc=async(name,p)=>{
     const r=await fetcher(base+"/rest/v1/rpc/ai_shared_project_file_"+name+"_v1",{method:"POST",headers:{...secretHeaders,"content-type":"application/json"},body:JSON.stringify({...args,...p}),redirect:"error",signal:AbortSignal.timeout(15000)});
-    if(!r.ok){if([401,403].includes(r.status))throw new AuthError(403,"Denied");throw new Error("rpc");}return jsonBounded(r);
+    if(!r.ok){if([401,403].includes(r.status))throw new AuthError(403,"Denied");throw new Error("rpc");}const receipt=await jsonBounded(r);if(!receipt||typeof receipt!=="object"||Array.isArray(receipt))throw new Error("receipt");return receipt;
    };
    const get=path=>fetcher(base+"/storage/v1/object/authenticated/"+BUCKET+"/"+encPath(path),{headers:secretHeaders,redirect:"error",signal:AbortSignal.timeout(20000),cache:"no-store"});
    const presence=async path=>{
     const r=await get(path);if(r.ok){await r.body?.cancel();return "present";}
-    if(r.status===404){await r.body?.cancel();return "absent";}
-    if(r.status===400){try{const j=await jsonBounded(r,8192);if(String(j.statusCode)==="404"&&["not_found","not found","nosuchkey","notfound"].includes(String(j.error||j.code||"").toLowerCase()))return "absent";}catch{}}
+    if([400,404].includes(r.status)&&(r.headers.get("content-type")||"").toLowerCase().includes("application/json")){
+     try{const j=await jsonBounded(r,4096);const error=typeof j.error==="string"?j.error.toLowerCase():"",message=typeof j.message==="string"?j.message.toLowerCase():"";if(j.code==="NoSuchKey"||String(j.statusCode)==="404"&&["not_found","not found","nosuchkey"].includes(error)&&["object not found","the specified key does not exist.","the specified key does not exist"].includes(message))return "absent";}catch{}
+    }
     return "unknown";
    };
    const fileArgs={p_project:project,p_file:file},claimArgs={p_file:file,p_claim:claim};

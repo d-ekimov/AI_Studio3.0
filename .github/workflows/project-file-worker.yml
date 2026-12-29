@@ -1,0 +1,12 @@
+name: Private project file worker (isolated)
+on:
+  push:
+    branches: ['work/144-project-file-worker-20261229']
+permissions:
+  contents: read
+jobs:
+  worker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --check supabase/functions/project-files/worker.mjs && node --test tests/project-file-worker.test.mjs
