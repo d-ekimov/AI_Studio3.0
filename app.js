@@ -215,6 +215,7 @@ content.textContent=m.content ?? m.text ?? "";
       attachmentsUI.renderSaved(m.attachments, content);
       row.append(av,content);box.appendChild(row);
     });
+    if(sharedRequested&&c)renderSharedPending(c,box);
     box.scrollTop=box.scrollHeight;
     const pending = c?.messages.findLast(m=>m.role==="user");
     if(!sharedRequested&&pending?.research_job_id&&!c.messages.some(m=>m.role==="assistant"&&m.research_job_id===pending.research_job_id))chatResearch.offerResume(pending.research_job_id,(_,newAnswer)=>resumeChatResearch(c,pending,newAnswer));
@@ -236,35 +237,100 @@ content.textContent=m.content ?? m.text ?? "";
     if(!['ready','empty'].includes(r.state))throw Error(r.state);
     if(!chats.includes(c)||c.revision!==r.revision)throw Error('Shared chat changed');
     Object.assign(c,r.chat,{messages:r.messages.map(m=>({...m,model:modelLabels[c.model]||c.model}))});
+    const [turn,batch]=await Promise.allSettled([sharedSync.pendingTurn(id),sharedSync.uploadForChat(id)]);
+    if(!chats.includes(c)||c.revision!==r.revision)throw Error('Shared chat changed');
+    c.pendingTurn=turn.status==='fulfilled'&&turn.value.state!=='not_found'?turn.value:null;
+    c.uploadBatch=batch.status==='fulfilled'&&batch.value.state!=='not_found'?batch.value:null;
+    c.pendingUnavailable=turn.status==='rejected'||batch.status==='rejected';
     activeChatId=id;renderChat();renderHistory();go('chat');
   }
   async function openSharedChat(id){
     if(!sharedSync){toast('Общая история недоступна.');return;}
-    chatSending=true;try{chatResearch.clear();await reloadSharedHistory();if(chats.find(c=>c.id===id)?.state==='deleting'){toast('Удаление продолжается.');return;}await applySharedDetail(id);}catch{toast('Не удалось открыть актуальную переписку. Обнови список.');}finally{chatSending=false;}
+    chatSending=true;try{chatResearch.clear();await reloadSharedHistory();if(chats.find(c=>c.id===id)?.state==='deleting'){toast('Удаление продолжается.');return;}await applySharedDetail(id);}catch{toast('Не удалось открыть актуальную переписку. Обнови список.');}finally{chatSending=false;renderChat();}
   }
   function showUnconfirmedSharedAnswer(text){
     if(typeof text!=='string'||!text.trim())return;
     const row=document.createElement('div');row.className='message assistant';const content=document.createElement('div');content.className='message-content';content.textContent='Ответ получен, но сохранение не подтверждено. Скопируй его, не отправляя запрос повторно.\n\n'+text;row.appendChild(content);$('#messages').appendChild(row);
   }
+  function renderSharedPending(c,box){
+    if(!c.pendingTurn&&!c.uploadBatch&&!c.pendingUnavailable)return;
+    const panel=document.createElement('div');panel.className='research-panel';panel.setAttribute('role','status');
+    const line=document.createElement('div');panel.appendChild(line);
+    const button=(label,action)=>{const b=document.createElement('button');b.type='button';b.className='outline-btn';b.textContent=label;b.disabled=chatSending;b.addEventListener('click',action);panel.appendChild(b);};
+    if(c.pendingUnavailable){line.textContent='Не удалось проверить незавершённые операции. Обнови историю перед отправкой.';}
+    if(c.pendingTurn){const t=c.pendingTurn;line.textContent=t.researchMode?'Есть незавершённое исследование или его ответ.':'Есть незавершённый запрос.';
+      button(['prepared','research_pending'].includes(t.state)?'Продолжить запрос':'Проверить ответ',()=>continueSharedTurn(c,t));
+      if(['prepared','research_pending'].includes(t.state))button('Отменить запрос',()=>cancelSharedTurn(c,t));
+    }
+    if(c.uploadBatch){const batch=c.uploadBatch;const info=document.createElement('div');info.textContent=batch.state==='ready'?'Загруженные файлы готовы. Их можно использовать при отправке нового сообщения.':'Загрузка ожидает подтверждения. Выбери те же файлы для продолжения или отмени загрузку.';panel.appendChild(info);
+      const names=document.createElement('div');names.textContent=(batch.items||[]).map(x=>x.name).join(', ');panel.appendChild(names);
+      button('Отменить загрузку',()=>cancelSharedUpload(c,batch));
+    }box.appendChild(panel);
+  }
+  async function refreshSharedChat(id){
+    await reloadSharedHistory();if(chats.some(x=>x.id===id&&x.state==='active'))await applySharedDetail(id);
+  }
+  async function completeSharedResearch(id,rq,job){
+    if(!job)return {state:'research_pending',request:rq,preparedConfirmed:true};
+    await chatResearch.resume(job);return await sharedSync.finishResearch(id,rq);
+  }
+  async function continueSharedTurn(c,t){
+    if(chatSending||!sharedSync)return;
+    if(['prepared','research_pending'].includes(t.state)&&!confirm('Продолжить сохранённый запрос? Если ответ ещё не запускался, это может быть оплачено.'))return;
+    chatSending=true;chatResearch.lock(true);
+    let result=null;
+    try{
+      if(t.state==='research_pending'){const r=await sharedSync.startResearch(c.id,t.request);result=await completeSharedResearch(c.id,t.request,r.researchId);}
+      else result=await sharedSync.dispatchExact(c.id,t.request);
+      await refreshSharedChat(c.id);
+      if(result.state==='receipt_unconfirmed'&&result.content)showUnconfirmedSharedAnswer(result.content);
+      if(result.state!=='settled')toast('Запрос ещё не завершён. Не отправляй его заново.');
+    }catch{toast('Не удалось подтвердить результат. Проверь историю позже.');try{await refreshSharedChat(c.id);}catch{}if(result?.content)showUnconfirmedSharedAnswer(result.content);}
+    finally{chatSending=false;chatResearch.lock(false);renderChat();if(result?.state==='receipt_unconfirmed'&&result.content)showUnconfirmedSharedAnswer(result.content);}
+  }
+  async function cancelSharedTurn(c,t){
+    if(chatSending||!confirm('Отменить этот запрос? Уже начатый платный этап может быть оплачен.'))return;
+    chatSending=true;try{const r=await sharedSync.cancelTurn(c.id,t,true);await refreshSharedChat(c.id);toast(r.state==='cancelled'?'Запрос отменён.':'Отмена ожидает сверки сервера.');}catch{toast('Отмена не подтверждена.');}finally{chatSending=false;renderChat();}
+  }
+  async function cancelSharedUpload(c,batch){
+    if(chatSending||!confirm('Отменить эту загрузку и удалить уже подтверждённые файлы?'))return;
+    chatSending=true;chatFiles.lock(true);try{const r=await sharedSync.cancelUpload(batch.batch,true);if(r.state==='cancelled')chatFiles.clear();await refreshSharedChat(c.id);toast(r.state==='cancelled'?'Загрузка отменена.':'Отмена ожидает сверки файлов.');}catch{toast('Отмена загрузки не подтверждена.');}finally{chatSending=false;chatFiles.lock(false);renderChat();}
+  }
   async function sendSharedMessage(text,requestedFiles){
     if(!sharedSync){toast('Общая история недоступна.');return;}
-    if(requestedFiles||chatResearch.mode()!=='off'){toast('В закрытой проверке общей истории вложения и поиск пока не включены.');return;}
+    const mode=chatResearch.mode();
+    if(requestedFiles&&mode!=='off'){toast('В общей истории пока отправляй файлы и исследование отдельными запросами.');return;}
+    if(mode!=='off'&&!confirm('Запустить интернет-исследование? Поиск и ответ могут быть оплачены.'))return;
     const input=$('#messageInput'),button=$('#chatForm button[type="submit"]'),selected=$('#modelSelect').value;
     chatSending=true;button.disabled=true;input.disabled=true;chatFiles.lock(true);chatResearch.lock(true);
-    let uncertainAnswer=null;
+    let uncertainAnswer=null,id=null;
     try{
+      const files=requestedFiles?await chatFiles.preparedFiles():[];
+      if(requestedFiles&&!files.length)throw Error('Файлы не подготовлены. Выбери их снова.');
       let c=currentChat();
       if(!c){const created=await sharedSync.create(Array.from(text).slice(0,34).join(''),selected);if(!['saved','replayed'].includes(created.state))throw Error('Чат не создан.');await reloadSharedHistory();activeChatId=created.id;c=currentChat();}
-      if(!c||c.state!=='active')throw Error('Чат недоступен.');
-      const id=c.id,r=await sharedSync.send(id,c.revision,selected,text,'long');
+      if(!c||c.state!=='active')throw Error('Чат недоступен.');id=c.id;
+      const pending=await sharedSync.pendingTurn(id);if(pending.state!=='not_found'){toast('Сначала продолжи или проверь прежний запрос.');await applySharedDetail(id);return;}
+      const batch=await sharedSync.uploadForChat(id);let r;
+      if(mode!=='off'){
+        if(batch.state!=='not_found'){toast('Сначала завершите или отмените прежнюю загрузку.');await applySharedDetail(id);return;}
+        const started=await sharedSync.prepareResearch(id,c.revision,selected,text,mode,true);
+        if(started.preparedConfirmed)input.value='';
+        if(started.researchId)r=await completeSharedResearch(id,started.request,started.researchId);else r=started;
+      }else if(files.length||batch.state==='ready'){
+        const useExisting=batch.state==='ready'&&confirm('Использовать загруженные ранее файлы: '+(batch.items||[]).map(i=>i.name).join(', ')+'?');
+        if(batch.state==='ready'&&!useExisting){await applySharedDetail(id);return;}
+        r=await sharedSync.sendFiles(id,c.revision,selected,text,files,{useExisting});
+        if(r.preparedConfirmed)chatFiles.clear();
+      }else if(batch.state!=='not_found'){
+        toast('Предыдущая загрузка не завершена. Выбери те же файлы или отмени её.');await applySharedDetail(id);return;
+      }else r=await sharedSync.send(id,c.revision,selected,text,'long');
       if(r.preparedConfirmed||['prepared','claimed','unknown','settled','cancelled','reconcile'].includes(r.state))input.value='';
       if(r.state==='receipt_unconfirmed'&&r.content)uncertainAnswer=r.content;
-      await reloadSharedHistory();
-      if(chats.some(x=>x.id===id&&x.state==='active'))await applySharedDetail(id);
-      if(r.state==='settled')return;
-      if(r.state==='receipt_unconfirmed'&&r.content)showUnconfirmedSharedAnswer(r.content);
-      toast(r.state==='unknown'||r.state==='claimed'||r.state==='receipt_unconfirmed'?'Ответ ещё не подтверждён сервером. Не отправляй запрос повторно.':r.state==='model_unavailable'?'Модель недоступна; сообщение сохранено.':'Запрос не завершён: проверь актуальную переписку.');
-    }catch(error){if(uncertainAnswer)showUnconfirmedSharedAnswer(uncertainAnswer);toast(error.message||'Общая история недоступна.');}finally{chatSending=false;button.disabled=false;input.disabled=false;chatFiles.lock(false);chatResearch.lock(false);input.focus();}
+      await refreshSharedChat(id);
+      if(r.state!=='settled')toast(r.state==='unknown'||r.state==='claimed'||r.state==='receipt_unconfirmed'?'Ответ ещё не подтверждён сервером. Не отправляй запрос повторно.':r.state==='upload_pending'?'Загрузка ожидает подтверждения. Продолжи её или отмени.':r.state==='model_unavailable'?'Модель недоступна; сообщение сохранено.':'Запрос не завершён: проверь актуальную переписку.');
+    }catch(error){if(id)try{await refreshSharedChat(id);}catch{}toast(error.message||'Общая история недоступна.');}
+    finally{chatSending=false;button.disabled=false;input.disabled=false;chatFiles.lock(false);chatResearch.lock(false);input.focus();renderChat();if(uncertainAnswer)showUnconfirmedSharedAnswer(uncertainAnswer);}
   }
 const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;}chatResearch.clear();activeChatId=null;renderChat();renderHistory();go("chat");$("#messageInput").focus();};
   $("#newChat").addEventListener("click",newChat);

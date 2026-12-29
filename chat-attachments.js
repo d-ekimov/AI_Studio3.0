@@ -83,6 +83,7 @@
         count:()=>items.length+preparing,
         ready:()=>pending,
         lock(value){locked=value;button.disabled=value;input.disabled=value;render();},
+        async preparedFiles(){await pending;if(items.some(item=>item.metadata))throw new Error('Вложения уже связаны со старым маршрутом. Выберите их заново.');return items.map(item=>Object.freeze({blob:item.blob,name:item.name,ext:item.ext,mime:MIME[item.ext],size:item.blob.size}));},
         async upload(userId,kind,chatId) {
           await pending; const created=[];
           try {
