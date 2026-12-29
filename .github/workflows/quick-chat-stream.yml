@@ -1,0 +1,12 @@
+name: Quick chat stream and wallet gate candidate
+on:
+  push:
+    branches: ['work/165-quick-chat-stream-wallet-gate-20261229']
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --check supabase/functions/ai-studio-quick-chat/worker.mjs && node --test docs/web-interop-preview/quick-chat-stream.test.mjs
