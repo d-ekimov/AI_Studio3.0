@@ -21,7 +21,7 @@ DECLARE c public.research_calls%ROWTYPE;j public.research_jobs%ROWTYPE;old ravdi
  SELECT * INTO c FROM public.research_calls WHERE id=p_call AND user_id=p_owner AND job_id=p_job FOR UPDATE;
  IF NOT FOUND THEN RETURN jsonb_build_object('state','not_found');END IF;
  SELECT * INTO j FROM public.research_jobs WHERE id=p_job AND user_id=p_owner;
- IF NOT FOUND OR j.mode NOT IN('web','deep') OR c.reserved<>p_reserved OR c.step_key!~('^'||p_endpoint||':[0-9]+$') OR p_reserved<>CASE WHEN p_endpoint='search' AND j.mode='deep' THEN 2 ELSE 1 END THEN RETURN jsonb_build_object('state','scope_conflict');END IF;
+ IF NOT FOUND OR j.mode NOT IN('web','deep') OR c.reserved<>p_reserved OR c.step_key!~('^'||p_endpoint||':[0-9]+$') OR p_reserved<>(CASE WHEN p_endpoint='search' AND j.mode='deep' THEN 2 ELSE 1 END) THEN RETURN jsonb_build_object('state','scope_conflict');END IF;
  st:=CASE WHEN p_provider_request IS NULL AND p_reported IS NULL THEN 'missing_both' WHEN p_provider_request IS NULL THEN 'missing_request_id' WHEN p_reported IS NULL THEN 'missing_usage' WHEN p_reported>p_reserved THEN 'over_limit' WHEN p_endpoint='search' AND p_reported<>p_reserved THEN 'usage_mismatch' ELSE 'reported_unreconciled' END;
  fp:=sha256(convert_to(jsonb_build_array(p_owner,p_job,p_call,p_endpoint,c.step_key,p_reserved,p_provider_request,p_reported,st)::text,'UTF8'));
  SELECT * INTO old FROM ravdic_research_usage_private.tavily_reports WHERE call_id=p_call;
