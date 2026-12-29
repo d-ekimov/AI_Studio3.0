@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - run: node docs/web-interop-preview/canonical-workspace-v2-fixture-source.mjs
+      - run: node docs/web-interop-preview/canonical-workspace-v2-fixture-source.mjs && node docs/web-interop-preview/real-auth-workspace-fixture-source.mjs
       - name: Start disposable official Supabase local stack
         run: |
           set -euo pipefail
