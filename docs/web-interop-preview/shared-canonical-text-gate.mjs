@@ -2,7 +2,7 @@
 export class SharedTurnError extends Error {constructor(status,message){super(message);this.status=status;}}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const lengthNames=new Set(["short","medium","long"]);
-const states=new Set(["prepared","claimed","unknown","reconcile","settled","cancelled","not_found","context_conflict"]);
+const states=new Set(["prepared","claimed","unknown","reconcile","settled","cancelled","not_found","context_conflict","research_pending","research_answer_pending","upload_pending"]);
 function checkedState(value){if(!value||typeof value!=="object"||!states.has(value.state))throw new SharedTurnError(503,"Не удалось проверить состояние запроса.");const revision=value.revision;if(revision!==undefined&&revision!==null&&(!Number.isSafeInteger(revision)||revision<1))throw new SharedTurnError(503,"Состояние запроса не подтверждено.");return {state:value.state,...(revision?{revision}:{})};}
 export function verifiedSessionContext(authorization,owner) {
  // This parses claims only after the actual gateway has authenticated this same bearer via Auth /user.
@@ -30,7 +30,8 @@ export async function canonicalTextTurn({body,user,authorization,store,selectMod
  if(!body||typeof body!=="object"||Array.isArray(body)||body.action!=="shared-chat-turn"||Object.keys(body).some(k=>!["action","chatId","requestId"].includes(k))||!uuid.test(body.chatId)||!uuid.test(body.requestId))throw new SharedTurnError(400,"Некорректный запрос синхронизации.");
  const owner=user.id,chat=body.chatId,request=body.requestId;const session=verifiedSessionContext(authorization,owner);
  const status=await store.status(owner,chat,request);const checked=checkedState(status);
- if(checked.state!=="prepared")return checked; // never redispatch claimed/unknown/settled.
+ if(checked.state!=="prepared")return checked;
+ if(status.researchMode||status.researchId)return {state:"research_answer_pending",revision:checked.revision}; // never redispatch claimed/unknown/settled.
  if(typeof status.model!=="string"||!lengthNames.has(status.responseLength))throw new SharedTurnError(503,"Параметры запроса не подтверждены.");
  const model=selectModel(status.model,status.responseLength);if(!model)return {state:"model_unavailable",revision:checked.revision};
  beforeClaim();
