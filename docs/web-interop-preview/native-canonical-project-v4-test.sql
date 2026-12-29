@@ -40,7 +40,7 @@ DO $f$ DECLARE a uuid:='11111111-1111-4111-8111-111111111111';s uuid:='aaaaaaaa-
  BEGIN PERFORM public.multi_041_restore(a,c,b,NULL,20);RAISE EXCEPTION 'old restore silently stripped project';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
  BEGIN PERFORM public.multi_041_restore_rich_v2(a,c,b,NULL,20);RAISE EXCEPTION 'rich restore stripped project';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
  BEGIN PERFORM public.multi_041_restore_research_v3(a,s,'aal2',c,b,NULL,20);RAISE EXCEPTION 'research restore stripped project';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
- BEGIN UPDATE public.multi_rounds SET plan=plan-'projectContext' WHERE id=r;RAISE EXCEPTION 'plan mutable';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ BEGIN UPDATE public.multi_rounds rr SET plan=rr.plan-'projectContext' WHERE rr.id=r;RAISE EXCEPTION 'plan mutable';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
  BEGIN UPDATE public.multi_memory_messages SET content='changed' WHERE round_id=r;RAISE EXCEPTION 'typed message mutable';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
 END $f$;
 RESET ROLE;
