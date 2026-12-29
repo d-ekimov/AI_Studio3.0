@@ -156,7 +156,7 @@ export async function extractDocument(file, bytes, {
   } finally { if (pdf) await pdf.destroy(); }
 }
 
-export async function hydrateAttachments(messages, model, { userId, supabaseUrl, supabaseKey, authorization, fetcher = fetch, tools = {} }) {
+export async function hydrateAttachments(messages, model, { userId, supabaseUrl, supabaseKey, authorization, fetcher = fetch, tools = {}, nativeMultiVerify }) {
   const capabilities = CAPABILITIES[model];
   if (!capabilities) fail("Неизвестная модель для обработки вложений.");
   const cache = new Map(), allowedChats = new Set(); let total = 0, count = 0;
@@ -171,16 +171,28 @@ export async function hydrateAttachments(messages, model, { userId, supabaseUrl,
       const file = descriptor(value, userId);
       if (!cache.has(file.path)) {
         if (++count > 8 || (total += file.size) > TOTAL_LIMIT) fail("Контекст содержит слишком много файлов. Начни новый диалог или сократи вложения (до 20 МБ).");
-        const chatKey = `${file.kind}/${file.chatId}`;
-        if (!allowedChats.has(chatKey)) {
-          const table = file.kind === "chat" ? "ai_chats" : "multi_ai_chats";
-          const response = await fetcher(`${supabaseUrl}/rest/v1/${table}?id=eq.${file.chatId}&user_id=eq.${userId}&select=id&limit=1`, { headers: authHeaders, signal: AbortSignal.timeout(10000), redirect: "error" });
-          if (!response.ok || !(await response.json()).length) fail("Нет доступа к диалогу с вложением.");
-          allowedChats.add(chatKey);
+        let proof=null;
+        if(nativeMultiVerify!==undefined){
+          // This callback is injected only by the authenticated native-round service, never by client JSON.
+          if(file.kind!=="multi"||typeof nativeMultiVerify!=="function")fail("Нет доступа к диалогу с вложением.");
+          proof=await nativeMultiVerify(file);
+          if(proof?.state!=="ready"||typeof proof.sha256!=="string"||!/^([0-9a-f]{64})$/.test(proof.sha256))fail("Нет доступа к диалогу с вложением.");
+        }else{
+          const chatKey = `${file.kind}/${file.chatId}`;
+          if (!allowedChats.has(chatKey)) {
+            const table = file.kind === "chat" ? "ai_chats" : "multi_ai_chats";
+            const response = await fetcher(`${supabaseUrl}/rest/v1/${table}?id=eq.${file.chatId}&user_id=eq.${userId}&select=id&limit=1`, { headers: authHeaders, signal: AbortSignal.timeout(10000), redirect: "error" });
+            if (!response.ok || !(await response.json()).length) fail("Нет доступа к диалогу с вложением.");
+            allowedChats.add(chatKey);
+          }
         }
         const response = await fetcher(`${supabaseUrl}/storage/v1/object/authenticated/${BUCKET}/${file.path}`, { headers: authHeaders, signal: AbortSignal.timeout(15000), redirect: "error" });
         if (!response.ok) fail(`Вложение «${file.name}» недоступно или удалено.`);
         const bytes = await readBounded(response); checkSignature(file, bytes);
+        if(proof){
+          const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
+          if(digest!==proof.sha256)fail("Содержимое вложения изменилось после проверки.");
+        }
         cache.set(file.path, { bytes });
       }
       const stored = cache.get(file.path);
