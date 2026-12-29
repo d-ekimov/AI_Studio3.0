@@ -416,7 +416,7 @@ content.textContent=m.projectCard?.text ?? m.content ?? m.text ?? "";
     chatSending=true;button.disabled=true;input.disabled=true;chatFiles.lock(true);chatResearch.lock(true);renderProjectAttachment();
     let uncertainAnswer=null,id=null;
     try{
-      const files=requestedFiles?await chatFiles.preparedFiles():[];if(project?.fileIds?.length){if(!confirm('Сохранить отдельные копии выбранных файлов в переписке? При удалении исходников из проекта копии останутся.'))return;files.push(...await sharedSync.projectCopyFiles(project,project.fileIds,'chat',true));}
+      const files=requestedFiles?[...await chatFiles.preparedFiles()]:[];if(requestedFiles&&!files.length)throw Error('Файлы не подготовлены. Выбери их снова.');if(project?.fileIds?.length){if(!confirm('Сохранить отдельные копии выбранных файлов в переписке? При удалении исходников из проекта копии останутся.'))return;files.push(...await sharedSync.projectCopyFiles(project,project.fileIds,'chat',true));}
       if(requestedFiles&&!files.length)throw Error('Файлы не подготовлены. Выбери их снова.');
       let c=currentChat();
       if(!c){const created=await sharedSync.create(Array.from(text).slice(0,34).join(''),selected);if(!['saved','replayed'].includes(created.state))throw Error('Чат не создан.');await reloadSharedHistory();activeChatId=created.id;c=currentChat();}
@@ -1303,7 +1303,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
       const rich=requestedFiles||!!pending||!!project?.fileIds?.length;
       if(rich&&!sharedMultiCaps?.richAttachments){toast('Загрузка вложений Мульти-ИИ пока недоступна. Сохрани или отмени старую загрузку.');return;}
       if(pending?.state==='cancelling'){renderNativePending(pending);return;}
-      const files=requestedFiles?await multiFiles.preparedFiles():[];if(project?.fileIds?.length){if(!confirm('Сохранить отдельные копии выбранных файлов в обсуждении? При удалении исходников копии останутся.'))return;files.push(...await sharedSync.projectCopyFiles(project,project.fileIds,'multi',true));}
+      const files=requestedFiles?[...await multiFiles.preparedFiles()]:[];if(requestedFiles&&!files.length)throw Error('Файлы не подготовлены. Выбери их снова.');if(project?.fileIds?.length){if(!confirm('Сохранить отдельные копии выбранных файлов в обсуждении? При удалении исходников копии останутся.'))return;files.push(...await sharedSync.projectCopyFiles(project,project.fileIds,'multi',true));}
       if(!isOwner())return;
       if(requestedFiles&&!files.length)throw Error('Файлы не подготовлены. Выбери их снова.');
       if(pending?.state==='prepared'&&!files.length){renderNativePending(pending);return;}
