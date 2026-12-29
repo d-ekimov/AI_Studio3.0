@@ -1,0 +1,19 @@
+{
+  "version": "17.11",
+  "namespaces": 18,
+  "namespace_md5": "9a6517ef97e3a78ea4ea2e9e29164c96",
+  "relations": 109,
+  "relation_md5": "c06175d586114660980e78dbaa36a8d6",
+  "columns": 842,
+  "column_md5": "51ae17ca7fee20e02d986aac64c3ec02",
+  "constraints": 584,
+  "constraint_md5": "f98579d18ebbee7e25fec135b4b63b5f",
+  "policies": 57,
+  "policy_md5": "8368a6d89d19038cffcaf47274110f25",
+  "functions": 309,
+  "function_md5": "2314dc85e3dc758f39fbccc51f956516",
+  "indexes": 282,
+  "index_md5": "f1d908025d2d3556ee346631643c4128",
+  "triggers": 98,
+  "trigger_md5": "e1796788fd4c344d135104c8ca2b99ec"
+}

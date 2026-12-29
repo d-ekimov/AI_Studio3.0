@@ -1,0 +1,18 @@
+[
+  {
+    "file": "shared-route-fence-candidate.sql",
+    "blob": "a48bbde14816f8c670f70d7926650e7771d128f2"
+  },
+  {
+    "file": "shared-legacy-dispatch-candidate.sql",
+    "blob": "0c782c1c160750a78669712adbfce5ee586bdb67"
+  },
+  {
+    "file": "shared-canonical-metadata-candidate.sql",
+    "blob": "5a9ec94b3d91ba596023aa664c83be243c4e5cc3"
+  },
+  {
+    "file": "shared-canonical-read-candidate.sql",
+    "blob": "56ef7f17f1bb792d99ec35f39e930c2a37606675"
+  }
+]
