@@ -3,6 +3,8 @@
 \ir canonical-workspace-v2-test.sql
 CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $f$ SELECT jsonb_build_object('session_id',coalesce(nullif(current_setting('fixture.session',true),''),'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa81')) $f$;
 CREATE SCHEMA storage;
+CREATE TABLE storage.buckets(id text PRIMARY KEY,public boolean NOT NULL,file_size_limit bigint,versioning_status text NOT NULL);
+INSERT INTO storage.buckets VALUES('chat-attachments',false,10485760,'DISABLED');
 CREATE TABLE storage.objects(id uuid PRIMARY KEY,bucket_id text NOT NULL,name text NOT NULL,version text,metadata jsonb,UNIQUE(bucket_id,name));
 ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
 GRANT USAGE ON SCHEMA storage TO anon,authenticated,service_role;

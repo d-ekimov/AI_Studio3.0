@@ -44,12 +44,19 @@ CREATE POLICY project_files_private_namespace ON storage.objects AS RESTRICTIVE 
  USING (bucket_id<>'chat-attachments' OR split_part(name,'/',2)<>'project')
  WITH CHECK (bucket_id<>'chat-attachments' OR split_part(name,'/',2)<>'project');
 
+CREATE FUNCTION ravdic_shared_route_private.project_file_bucket_ready() RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
+ SELECT EXISTS(SELECT 1 FROM storage.buckets b WHERE b.id='chat-attachments' AND b.public IS FALSE AND b.file_size_limit>=10485760
+ AND ((to_jsonb(b)?'versioning_status' AND to_jsonb(b)->>'versioning_status'='DISABLED') OR (NOT(to_jsonb(b)?'versioning_status') AND to_regclass('storage.object_versions') IS NULL)))
+$f$;
+REVOKE ALL ON FUNCTION ravdic_shared_route_private.project_file_bucket_ready() FROM PUBLIC,anon,authenticated,service_role;
+
 CREATE FUNCTION ravdic_shared_route_private.project_file_owner(p_expected uuid) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE u uuid;ready boolean;BEGIN
  u:=ravdic_shared_route_private.workspace_owner(p_expected);
  SELECT project_files_ready INTO STRICT ready FROM ravdic_shared_route_private.control WHERE singleton FOR SHARE;
- IF NOT ready THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
+ IF NOT ready OR NOT ravdic_shared_route_private.project_file_bucket_ready() THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
  RETURN u;
 END $f$;
 
@@ -109,7 +116,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;ready boolean;BEGIN
  PERFORM ravdic_shared_route_private.assert_service_claim_owner(p_owner,p_session,p_aal);
  SELECT project_files_ready AND workspace_ready INTO STRICT ready FROM ravdic_shared_route_private.control WHERE singleton FOR SHARE;
- IF NOT ready OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
+ IF NOT ready OR NOT ravdic_shared_route_private.project_file_bucket_ready() OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
  IF p_file IS NULL OR p_claim IS NULL THEN RETURN jsonb_build_object('state','invalid');END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(p_owner::text,318));
  SELECT * INTO f FROM ravdic_shared_route_private.project_files WHERE user_id=p_owner AND id=p_file AND session_id=p_session FOR UPDATE;
@@ -125,7 +132,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;ready boolean;BEGIN
  PERFORM ravdic_shared_route_private.assert_service_claim_owner(p_owner,p_session,p_aal);
  SELECT project_files_ready AND workspace_ready INTO STRICT ready FROM ravdic_shared_route_private.control WHERE singleton FOR SHARE;
- IF NOT ready OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
+ IF NOT ready OR NOT ravdic_shared_route_private.project_file_bucket_ready() OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
  IF p_file IS NULL OR p_claim IS NULL OR p_storage_id IS NULL OR p_storage_version IS NULL OR length(p_storage_version) NOT BETWEEN 1 AND 128 OR p_sha256 IS NULL OR p_sha256 !~ '^[0-9a-f]{64}
  THEN RETURN jsonb_build_object('state','invalid');END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(p_owner::text,318));
@@ -223,7 +230,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;ready boolean;BEGIN
  PERFORM ravdic_shared_route_private.assert_service_claim_owner(p_owner,p_session,p_aal);
  SELECT project_files_ready AND workspace_ready INTO STRICT ready FROM ravdic_shared_route_private.control WHERE singleton FOR SHARE;
- IF NOT ready OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
+ IF NOT ready OR NOT ravdic_shared_route_private.project_file_bucket_ready() OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
  IF p_file IS NULL OR p_claim IS NULL THEN RETURN jsonb_build_object('state','invalid');END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(p_owner::text,318));
  SELECT * INTO f FROM ravdic_shared_route_private.project_files WHERE user_id=p_owner AND id=p_file FOR UPDATE;
@@ -241,7 +248,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;ready boolean;BEGIN
  PERFORM ravdic_shared_route_private.assert_service_claim_owner(p_owner,p_session,p_aal);
  SELECT project_files_ready AND workspace_ready INTO STRICT ready FROM ravdic_shared_route_private.control WHERE singleton FOR SHARE;
- IF NOT ready OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
+ IF NOT ready OR NOT ravdic_shared_route_private.project_file_bucket_ready() OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
  IF p_file IS NULL OR p_claim IS NULL OR p_api_absent IS DISTINCT FROM true THEN RETURN jsonb_build_object('state','cleanup_pending');END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(p_owner::text,318));
  SELECT * INTO f FROM ravdic_shared_route_private.project_files WHERE user_id=p_owner AND id=p_file FOR UPDATE;
@@ -262,7 +269,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;ready boolean;BEGIN
  PERFORM ravdic_shared_route_private.assert_service_claim_owner(p_owner,p_session,p_aal);
  SELECT project_files_ready AND workspace_ready INTO STRICT ready FROM ravdic_shared_route_private.control WHERE singleton FOR SHARE;
- IF NOT ready OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
+ IF NOT ready OR NOT ravdic_shared_route_private.project_file_bucket_ready() OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(p_owner::text,318));
  SELECT * INTO f FROM ravdic_shared_route_private.project_files WHERE user_id=p_owner AND project_id=p_project AND id=p_file AND state='active';
  IF NOT FOUND THEN RETURN jsonb_build_object('state','not_found');END IF;
@@ -277,7 +284,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;ready boolean;BEGIN
  PERFORM ravdic_shared_route_private.assert_service_claim_owner(p_owner,p_session,p_aal);
  SELECT project_files_ready AND workspace_ready INTO STRICT ready FROM ravdic_shared_route_private.control WHERE singleton FOR SHARE;
- IF NOT ready OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
+ IF NOT ready OR NOT ravdic_shared_route_private.project_file_bucket_ready() OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
  IF p_terminal IS DISTINCT FROM true OR p_file IS NULL OR p_claim IS NULL THEN RETURN jsonb_build_object('state','cleanup_pending');END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(p_owner::text,318));
  SELECT * INTO f FROM ravdic_shared_route_private.project_files WHERE user_id=p_owner AND id=p_file AND session_id=p_session FOR UPDATE;
@@ -300,7 +307,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;ready boolean;BEGIN
  PERFORM ravdic_shared_route_private.assert_service_claim_owner(p_owner,p_session,p_aal);
  SELECT project_files_ready AND workspace_ready INTO STRICT ready FROM ravdic_shared_route_private.control WHERE singleton FOR SHARE;
- IF NOT ready OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
+ IF NOT ready OR NOT ravdic_shared_route_private.project_file_bucket_ready() OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(p_owner::text,318));
  SELECT * INTO f FROM ravdic_shared_route_private.project_files WHERE user_id=p_owner AND id=p_file AND state='deleting' AND cleanup_claim_id=p_claim;
  IF NOT FOUND THEN IF EXISTS(SELECT 1 FROM ravdic_shared_route_private.project_file_tombstones WHERE user_id=p_owner AND id=p_file) THEN RETURN jsonb_build_object('state','deleted','fileId',p_file);END IF;RETURN jsonb_build_object('state','not_found');END IF;
@@ -308,7 +315,7 @@ DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;ready boolean;BEGIN
 END $f$;
 CREATE FUNCTION public.ai_shared_project_files_capability_v1(p_expected uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
-DECLARE u uuid;ready boolean;BEGIN u:=ravdic_shared_route_private.workspace_owner(p_expected);SELECT project_files_ready INTO STRICT ready FROM ravdic_shared_route_private.control WHERE singleton FOR SHARE;RETURN jsonb_build_object('version',1,'enabled',ready,'maxFileBytes',10485760);END $f$;
+DECLARE u uuid;ready boolean;BEGIN u:=ravdic_shared_route_private.workspace_owner(p_expected);SELECT project_files_ready INTO STRICT ready FROM ravdic_shared_route_private.control WHERE singleton FOR SHARE;RETURN jsonb_build_object('version',1,'enabled',ready AND ravdic_shared_route_private.project_file_bucket_ready(),'maxFileBytes',10485760);END $f$;
 
 -- Explicit project deletion error, independent of feature flag. Replace exact anchor in current function;
 -- abort if the anchor changed, never overwrite a production function with a stale copy.
