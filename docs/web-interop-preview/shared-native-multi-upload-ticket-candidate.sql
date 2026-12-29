@@ -20,7 +20,8 @@ CREATE FUNCTION ravdic_shared_route_private.native_multi_upload_enabled() RETURN
 $f$;
 CREATE FUNCTION ravdic_shared_route_private.native_multi_upload_scope(p_owner uuid,p_chat uuid,p_branch uuid,p_round uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
  SELECT NOT EXISTS(SELECT 1 FROM public.multi_memory_chats WHERE id=p_chat AND user_id<>p_owner)
- AND NOT EXISTS(SELECT 1 FROM public.multi_ai_chats WHERE id=p_chat AND user_id<>p_owner)
+ AND NOT EXISTS(SELECT 1 FROM public.multi_ai_chats c WHERE c.id=p_chat AND (c.user_id<>p_owner OR NOT EXISTS(SELECT 1 FROM ravdic_shared_route_private.multi_bridge mb WHERE mb.legacy_chat_id=p_chat AND mb.user_id=p_owner AND mb.branch_id=p_branch AND mb.state='active')))
+ AND NOT EXISTS(SELECT 1 FROM ravdic_shared_route_private.multi_bridge mb WHERE mb.legacy_chat_id=p_chat AND (mb.user_id<>p_owner OR mb.branch_id<>p_branch OR mb.state<>'active'))
  AND NOT EXISTS(SELECT 1 FROM public.multi_memory_branches WHERE id=p_branch AND (user_id<>p_owner OR chat_id<>p_chat))
  AND NOT EXISTS(SELECT 1 FROM public.multi_rounds WHERE id=p_round OR (user_id=p_owner AND chat_id=p_chat AND branch_id=p_branch AND status IN('ready','claimed','settlement_unknown')))
 $f$;
@@ -110,4 +111,23 @@ END $f$;
 REVOKE ALL ON FUNCTION public.multi_041_upload_prepare_v2(uuid,uuid,uuid,uuid,uuid,jsonb),public.multi_041_upload_status_v2(uuid,uuid),public.multi_041_upload_inspect_v2(uuid,uuid,text,uuid,uuid),public.multi_041_upload_claim_v2(uuid,uuid,text,uuid,uuid),public.multi_041_upload_ack_v2(uuid,uuid,uuid,uuid,text,text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.multi_041_upload_prepare_v2(uuid,uuid,uuid,uuid,uuid,jsonb),public.multi_041_upload_status_v2(uuid,uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.multi_041_upload_inspect_v2(uuid,uuid,text,uuid,uuid),public.multi_041_upload_claim_v2(uuid,uuid,text,uuid,uuid),public.multi_041_upload_ack_v2(uuid,uuid,uuid,uuid,text,text) TO service_role;
+CREATE OR REPLACE FUNCTION public.multi_041_attachment_proof_v2(p_owner uuid,p_session uuid,p_aal text,p_chat uuid,p_branch uuid,p_round uuid,p_attempt uuid,p_path text,p_name text,p_mime text,p_size bigint) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE f ravdic_shared_route_private.native_multi_attachments%ROWTYPE;ready boolean;d jsonb;
+BEGIN
+ PERFORM ravdic_shared_route_private.assert_service_claim_owner(p_owner,p_session,p_aal);
+ SELECT native_multi_attachments_ready INTO STRICT ready FROM ravdic_shared_route_private.control WHERE singleton FOR SHARE;
+ IF NOT ready OR NOT ravdic_shared_route_private.bucket_unversioned() OR p_owner IS NULL OR p_chat IS NULL OR p_branch IS NULL OR p_round IS NULL OR p_attempt IS NULL OR p_path IS NULL OR p_name IS NULL OR p_mime IS NULL OR p_size IS NULL OR p_size NOT BETWEEN 1 AND 10485760 THEN RETURN jsonb_build_object('state','denied');END IF;
+ IF split_part(p_path,'/',1)<>p_owner::text OR split_part(p_path,'/',2)<>'multi' OR split_part(p_path,'/',3)<>p_chat::text OR p_path!~'^[0-9a-f-]{36}/multi/[0-9a-f-]{36}/[0-9a-f-]{36}\.(png|jpe?g|webp|pdf|txt|csv|docx|xlsx|pptx)
+ THEN RETURN jsonb_build_object('state','denied');END IF;
+ SELECT * INTO f FROM ravdic_shared_route_private.native_multi_attachments WHERE user_id=p_owner AND chat_id=p_chat AND branch_id=p_branch AND round_id=p_round AND path=p_path AND name=p_name AND mime=p_mime AND size=p_size;
+ IF NOT FOUND THEN RETURN jsonb_build_object('state','denied');END IF;
+ d:=jsonb_build_object('path',p_path,'name',p_name,'mime',p_mime,'size',p_size);
+ IF NOT EXISTS(SELECT 1 FROM public.multi_rounds r JOIN public.multi_memory_chats c ON c.id=r.chat_id AND c.user_id=r.user_id JOIN public.multi_memory_branches b ON b.id=r.branch_id AND b.chat_id=r.chat_id AND b.user_id=r.user_id
+ JOIN public.multi_memory_messages m ON m.id=f.message_id AND m.round_id=r.id AND m.chat_id=c.id AND m.branch_id=b.id AND m.user_id=c.user_id
+ WHERE r.id=p_round AND r.user_id=p_owner AND r.chat_id=p_chat AND r.branch_id=p_branch AND r.status='claimed' AND r.attempt_id=p_attempt AND r.steps->r.step_cursor->>'status'='preparing'
+ AND r.plan->'attachments' @> jsonb_build_array(d) AND m.role='user' AND m.attachments @> jsonb_build_array(d)) THEN RETURN jsonb_build_object('state','denied');END IF;
+ IF NOT EXISTS(SELECT 1 FROM storage.objects o WHERE o.bucket_id='chat-attachments' AND o.name=p_path AND o.archived_at IS NULL AND NOT coalesce(o.is_delete_marker,false) AND o.id=f.object_id AND o.version IS NOT DISTINCT FROM f.object_version AND o.metadata->>'size'=p_size::text AND o.metadata->>'mimetype'=p_mime) THEN RETURN jsonb_build_object('state','denied');END IF;
+ RETURN jsonb_build_object('state','ready','sha256',f.sha256);
+END $f$;
 COMMIT;

@@ -21,6 +21,8 @@ RESET ROLE;
 UPDATE ravdic_shared_route_private.control SET native_multi_upload_ready=true;
 SET ROLE authenticated;
 DO $f$ DECLARE a uuid:='11111111-1111-4111-8111-111111111111';c uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa91';b uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa92';r uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa93';rq uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa94';f jsonb:='[{"name":"fixture.txt","ext":"txt","mime":"text/plain","size":12,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]';x jsonb;BEGIN
+ x:=public.multi_041_upload_prepare_v2(a,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa11',gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),f);IF x->>'state'<>'conflict' THEN RAISE EXCEPTION 'unbound rich legacy chat duplicated';END IF;
+ x:=public.multi_041_upload_prepare_v2(a,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),f);IF x->>'state'<>'conflict' THEN RAISE EXCEPTION 'deleted bridge resurrected';END IF;
  x:=public.multi_041_upload_prepare_v2(a,c,b,r,rq,f);IF x->>'state'<>'prepared' THEN RAISE EXCEPTION 'prepare failed %',x;END IF;
  PERFORM set_config('fixture.native_upload_batch',x->>'batch',false);PERFORM set_config('fixture.native_upload_item',x->'items'->0->>'item',false);
  x:=public.multi_041_upload_prepare_v2(a,c,b,r,rq,f);IF x->>'batch'<>current_setting('fixture.native_upload_batch') THEN RAISE EXCEPTION 'lost prepare duplicated';END IF;
