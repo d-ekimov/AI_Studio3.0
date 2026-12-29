@@ -1,0 +1,40 @@
+name: Synchronization phase C workspace rollback-only review
+on:
+  push:
+    branches: ['work/213-sync-phase-c-workspace-review-20261230']
+permissions:
+  contents: read
+jobs:
+  sql:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: ravdic_phase_c_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_phase_c_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: local_fixture_only
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          dir=docs/web-interop-preview
+          node "$dir/assemble-sync-phase-c-review.mjs" > "$dir/sync-phase-c-original-review.sql"
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f "$dir/sync-phase-c-base-fixture.sql"
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -At -c "SELECT md5(pg_get_functiondef('public.ai_mobile_workspace_read_v1(uuid,text)'::regprocedure)),md5(pg_get_functiondef('public.ai_mobile_workspace_write_v1(uuid,text,bigint,uuid,jsonb)'::regprocedure))" > /tmp/phase-c-hashes
+          node - <<'JS'
+          const fs=require('node:fs'),dir='docs/web-interop-preview/';let s=fs.readFileSync(dir+'sync-phase-c-original-review.sql','utf8');
+          const hashes=fs.readFileSync('/tmp/phase-c-hashes','utf8').trim().split('|');const actual=['268d0edf99f8ed49d33e03920acec580','47547e89c25a23583754323489080f30'];
+          if(hashes.length!==2)throw Error('fixture hash count');
+          for(let i=0;i<2;i++){if(!/^[a-f0-9]{32}$/.test(hashes[i])||s.split(actual[i]).length!==2)throw Error('fixture hash guard');s=s.replace(actual[i],hashes[i]);}
+          if(!s.endsWith('ROLLBACK;\n')||s.match(/^ *ROLLBACK;/gm).length!==1||s.match(/^ *COMMIT;/gm))throw Error('review guard');
+          fs.writeFileSync(dir+'sync-phase-c-rollback-fixture.sql',s);fs.writeFileSync(dir+'sync-phase-c-install-fixture.sql',s.replace(/ROLLBACK;\n$/,'COMMIT;\n'));
+          JS
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f "$dir/sync-phase-c-rollback-fixture.sql"
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f "$dir/sync-phase-c-review-test.sql"

@@ -1,0 +1,22 @@
+[
+  {
+    "file": "canonical-workspace-v2-candidate.sql",
+    "blob": "4c69c89e90acaeb6b808f9190ba972409bbeb52a",
+    "end": "COMMIT"
+  },
+  {
+    "file": "canonical-workspace-import-v2-candidate.sql",
+    "blob": "6ac516e0efd0fcd669cee8d387e40897a016ef54",
+    "end": "COMMIT"
+  },
+  {
+    "file": "canonical-workspace-receipt-v2-candidate.sql",
+    "blob": "149955c5dad5005445a6e53280bbfc2708dfaeaa",
+    "end": "COMMIT"
+  },
+  {
+    "file": "workspace-v1-guarded-source-patch.sql",
+    "blob": "59971671c9c9f593b2a7cdcb445575be9fa2cbef",
+    "end": "ROLLBACK"
+  }
+]
