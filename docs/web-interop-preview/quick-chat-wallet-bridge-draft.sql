@@ -48,7 +48,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $f$
  AND NOT EXISTS(SELECT 1 FROM jsonb_each(p.max_quantities) j WHERE jsonb_typeof(j.value)<>'number' OR j.value#>>'{}' !~ '^[0-9]{1,9}$')
  AND p.max_quantities?p.input_limit_unit AND p.max_quantities?p.output_limit_unit
  AND (p.max_quantities->>p.input_limit_unit)::numeric>=p.max_input_tokens AND (p.max_quantities->>p.output_limit_unit)::numeric>=p.max_tokens
- AND EXISTS(SELECT 1 FROM public.ravdic_billing_services s WHERE s.service_id=p.service_id AND s.product_key='ai_studio' AND s.provider_key='genapi' AND s.model_key=p.model_id AND s.is_enabled)
+ AND EXISTS(SELECT 1 FROM public.ravdic_billing_services s WHERE s.service_id=p.service_id AND s.product_key='ai_studio' AND s.provider_key='genapi' AND s.model_key=p.route AND s.is_enabled)
  AND EXISTS(SELECT 1 FROM public.ravdic_currencies c WHERE c.currency_code='RUB' AND c.is_enabled AND c.spending_enabled)
  AND EXISTS(SELECT 1 FROM ravdic_quick_chat_private.control WHERE singleton AND enabled),false)
 $f$;

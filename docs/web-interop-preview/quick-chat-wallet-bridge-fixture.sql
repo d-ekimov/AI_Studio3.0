@@ -108,4 +108,18 @@ END $f$;
 INSERT INTO public.ravdic_service_prices VALUES('aaaaaaaa-0000-4000-8000-000000000013','aaaaaaaa-0000-4000-8000-000000000001','RUB','input',clock_timestamp()+interval '1 microsecond',200);
 SELECT pg_sleep(0.01);
 DO $f$ BEGIN IF (public.ai_quick_chat_capability_v1('11111111-1111-4111-8111-111111111111','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1','aal2')->>'enabled')::boolean THEN RAISE EXCEPTION 'stale tariff allowed';END IF;END $f$;
+-- Stable product model ID may differ from actual provider slug. Billing binds provider
+-- route (deepseek-chat) exactly, not a UI alias.
+INSERT INTO public.ravdic_billing_services VALUES('aaaaaaaa-0000-4000-8000-000000000002','ai_studio','genapi','deepseek-chat',true);
+INSERT INTO public.ravdic_service_prices VALUES
+ ('aaaaaaaa-0000-4000-8000-000000000021','aaaaaaaa-0000-4000-8000-000000000002','RUB','input',clock_timestamp()-interval '1 minute',100),
+ ('aaaaaaaa-0000-4000-8000-000000000022','aaaaaaaa-0000-4000-8000-000000000002','RUB','output',clock_timestamp()-interval '1 minute',100);
+INSERT INTO ravdic_quick_chat_private.model_proofs VALUES('deepseek-v3-2','aaaaaaaa-0000-4000-8000-000000000002','deepseek-chat',6000,100,100,'input','output','{"input":"aaaaaaaa-0000-4000-8000-000000000021","output":"aaaaaaaa-0000-4000-8000-000000000022"}','{"input":100,"output":100}',repeat('b',64),clock_timestamp()+interval '1 hour',true);
+DO $f$ DECLARE c jsonb;BEGIN
+ c:=public.ai_quick_chat_capability_v1('11111111-1111-4111-8111-111111111111','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1','aal2');
+ IF NOT (c->'modelIds' ? 'deepseek-v3-2') THEN RAISE EXCEPTION 'exact provider slug not admitted';END IF;
+ UPDATE public.ravdic_billing_services SET model_key='deepseek-v3-2' WHERE service_id='aaaaaaaa-0000-4000-8000-000000000002';
+ c:=public.ai_quick_chat_capability_v1('11111111-1111-4111-8111-111111111111','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1','aal2');
+ IF c->'modelIds' ? 'deepseek-v3-2' THEN RAISE EXCEPTION 'UI alias bound instead of provider slug';END IF;
+END $f$;
 SELECT 'QUICK_CHAT_WALLET_BRIDGE_PASS';
