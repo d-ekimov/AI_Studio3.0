@@ -133,8 +133,7 @@ DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;ready boolean;BEGIN
  PERFORM ravdic_shared_route_private.assert_service_claim_owner(p_owner,p_session,p_aal);
  SELECT project_files_ready AND workspace_ready INTO STRICT ready FROM ravdic_shared_route_private.control WHERE singleton FOR SHARE;
  IF NOT ready OR NOT ravdic_shared_route_private.project_file_bucket_ready() OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
- IF p_file IS NULL OR p_claim IS NULL OR p_storage_id IS NULL OR p_storage_version IS NULL OR length(p_storage_version) NOT BETWEEN 1 AND 128 OR p_sha256 IS NULL OR p_sha256 !~ '^[0-9a-f]{64}
- THEN RETURN jsonb_build_object('state','invalid');END IF;
+ IF p_file IS NULL OR p_claim IS NULL OR p_storage_id IS NULL OR p_storage_version IS NULL OR length(p_storage_version) NOT BETWEEN 1 AND 128 OR p_sha256 IS NULL OR p_sha256 !~ '^[0-9a-f]{64}$' THEN RETURN jsonb_build_object('state','invalid');END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(p_owner::text,318));
  SELECT * INTO f FROM ravdic_shared_route_private.project_files WHERE user_id=p_owner AND id=p_file AND session_id=p_session FOR UPDATE;
  IF NOT FOUND THEN RETURN jsonb_build_object('state','not_found');END IF;
