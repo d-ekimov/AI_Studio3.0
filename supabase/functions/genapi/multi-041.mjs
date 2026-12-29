@@ -67,6 +67,9 @@ export function createOwnerRuntime041(client,env) {
    if(!round||round.chatId!==chatId||round.branchId!==branchId)throw new MultiControlError("round_scope_mismatch",404);
    return round;
   },
+  async authorizeCleanup({userId,session,aal,ticket}){
+   guard(userId);return await rpc("multi_041_cleanup_authorize_v2",{p_owner:userId,p_session:session,p_aal:aal,p_ticket:ticket})===true;
+  },
   async createRoundWithAttachments({userId,session,aal,chatId,branchId,roundId,batch,plan}){
    guard(userId);
    if(plan?.attachments!==undefined)throw new MultiControlError("invalid_round");
