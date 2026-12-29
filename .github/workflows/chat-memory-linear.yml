@@ -1,0 +1,25 @@
+name: Canonical long chat memory candidate
+on:
+  push:
+    branches: ['work/175-chat-linear-memory-20261229']
+permissions:
+  contents: read
+jobs:
+  sql:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: ravdic_rich_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_rich_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: |
+          node -e "const fs=require('node:fs');const p='docs/web-interop-preview/chat-memory-linear-draft.sql';const s=fs.readFileSync(p,'utf8');if(!s.endsWith('ROLLBACK;\\n')||s.match(/ROLLBACK;/g).length!==1)throw Error('draft guard');fs.writeFileSync('docs/web-interop-preview/chat-memory-linear-fixture.sql',s.replace(/ROLLBACK;\\n$/,'COMMIT;\\n'))"
+          psql -h 127.0.0.1 -U postgres -d ravdic_rich_fixture -v ON_ERROR_STOP=1 -f docs/web-interop-preview/chat-memory-linear-test.sql
+        env:
+          PGPASSWORD: local_fixture_only
