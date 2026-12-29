@@ -26,7 +26,7 @@ export const roundMap=r=>r?{
 // Never invent a reply or allow that client to advance a round after a skip.
 export function assertLegacyRound(round) {
  const replies=round?.replies,participants=round?.plan?.participants;
- if(roundRequiresResearchHistory(round)||round?.plan?.attachments!==undefined||round?.previous?.some?.(x=>Array.isArray(x.attachments)&&x.attachments.length)||!Array.isArray(replies)||!Array.isArray(participants)||!["ready","claimed","completed","stopped","settlement_unknown"].includes(round.status)||
+ if(roundRequiresResearchHistory(round)||round?.plan?.discussionMode==="independent"||round?.plan?.attachments!==undefined||round?.previous?.some?.(x=>Array.isArray(x.attachments)&&x.attachments.length)||!Array.isArray(replies)||!Array.isArray(participants)||!["ready","claimed","completed","stopped","settlement_unknown"].includes(round.status)||
    round.currentIndex!==replies.length||replies.length>participants.length||
    replies.some((r,i)=>!r||r.modelId!==participants[i]?.modelId||typeof r.text!=="string"||(r.index!==undefined&&r.index!==i))||
    round.steps?.some(step=>step.status==="skipped"))throw new MultiControlError("client_upgrade_required",409);
@@ -39,7 +39,7 @@ export function publicRoundForClient(round,legacy,researchHistoryVersion=0) {
 }
 export function publicRound(r){
  const step=r.steps?.[r.currentIndex],failed=r.status==="stopped"&&step?.status==="failed";
- return {id:r.id,chatId:r.chatId,branchId:r.branchId,participants:r.plan.participants,prompt:r.plan.prompt,...(Array.isArray(r.plan.attachments)?{attachments:r.plan.attachments}:{}),...(r.plan.researchMode?{researchMode:r.plan.researchMode}:{}),...(r.researchId?{researchId:r.researchId,researchStatus:r.researchStatus,researchCancelRequested:r.researchCancelRequested===true,...(r.researchCancelState?{researchCancelState:r.researchCancelState}:{})}:{}),
+ return {id:r.id,chatId:r.chatId,branchId:r.branchId,participants:r.plan.participants,prompt:r.plan.prompt,discussionMode:r.plan.discussionMode??"sequential",...(Array.isArray(r.plan.attachments)?{attachments:r.plan.attachments}:{}),...(r.plan.researchMode?{researchMode:r.plan.researchMode}:{}),...(r.researchId?{researchId:r.researchId,researchStatus:r.researchStatus,researchCancelRequested:r.researchCancelRequested===true,...(r.researchCancelState?{researchCancelState:r.researchCancelState}:{})}:{}),
  createdAt:r.createdAt,updatedAt:r.updatedAt,status:r.status,replies:r.replies,reason:r.reason??null,
  steps:r.steps,currentIndex:r.currentIndex,stopRequested:r.stopRequested,
  canResume:r.status==="stopped"&&r.reason==="owner_stopped"&&r.researchCancelRequested!==true&&!(["cancelled","failed","unknown"].includes(r.researchStatus)),
@@ -272,9 +272,16 @@ export async function advanceRound041({store,roundId,userId,expectedIndex,reply,
   let memories=[];
   if(memoryStore){
    const scope={userId,chatId:round.chatId,branchId:round.branchId,participantId:p.modelId};
-   const query=[round.plan.prompt,...round.replies.map(r=>r.text)].join("\n");
+   const independent=round.plan.discussionMode==="independent";
+   const query=independent?round.plan.prompt:[round.plan.prompt,...round.replies.map(r=>r.text)].join("\n");
    const records=await memoryStore.loadAuthorized({...scope,query});
-   memories=selectMemory({...scope,query,records:round.plan.sharePreviousRounds===false?records.filter(r=>r.visibility==="private"&&r.participantId===p.modelId):records,maxChars:12000});
+   const priorIds=new Set((round.previous??[]).map(x=>x.id).filter(Boolean));
+   const eligible=records.filter(r=>{
+    if(r.visibility==="private")return r.participantId===p.modelId;
+    if(round.plan.sharePreviousRounds===false)return false;
+    return !independent||Array.isArray(r.sourceMessageIds)&&r.sourceMessageIds.length>0&&r.sourceMessageIds.every(id=>priorIds.has(id));
+   });
+   memories=selectMemory({...scope,query,records:eligible,maxChars:12000});
   }
   const attachmentContext={};
   messages=participantMessages(round.plan,i,round.replies,round.previous??[],memories,true,attachmentContext);

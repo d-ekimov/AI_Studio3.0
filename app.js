@@ -483,9 +483,11 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     img.src = { chatgpt: "./images/logos/gpt.jpeg", deepseek: "./images/logos/deepseek.jpeg", gemini: "./images/logos/gemini.png" }[model];
     img.alt = modelLabels[model]; icon.replaceChildren(img);
   }
-  function resetComparison() {
-    compareResearch.clear();
-    comparison = null;
+  function resetComparison(clearFiles=false) {
+    compareResearch.clear();if(clearFiles)compareFiles.clear();
+    comparison = null;compareBusy=false;
+    compareControls().forEach(control=>{control.disabled=false;});compareFiles.lock(false);compareResearch.lock(false);
+    $("#compareNativeActions")?.replaceChildren();
     for (const slot of [1, 2]) {
       $("#compareAnswer" + slot).textContent = "Ответ появится после отправки запроса.";
       $("#compareState" + slot).textContent = "Готов к запуску";
@@ -495,6 +497,8 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     $("#compareStatus").textContent = "Два независимых ответа на один запрос. Каждый запуск оплачивается отдельно.";
   }
   async function compareSlot(slot, round) {
+    const current=()=>comparison===round&&currentUser?.id===round.owner;
+    if(!current())return;
     const model = round.models[slot - 1];
     const state = $("#compareState" + slot);
     const answer = $("#compareAnswer" + slot);
@@ -504,6 +508,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     round.results[slot] = { status: "running" };
     try {
       const result = sharedRequested?await sharedSync.compareText(model,round.prompt,round.attemptIds[slot]):await genapi.chat(model, [{ role: "user", content: round.prompt, ...(round.attachments?.length ? { attachments: round.attachments } : {}) }],{researchId:round.researchId,answerRequestId:round.answerIds?.[slot]||round.messageId});
+      if(!current())return;
       if(sharedRequested&&(!['response_ready','receipt_unconfirmed'].includes(result.state)||typeof result.content!=='string')){round.results[slot]={status:result.state==='model_unavailable'?'error':'unknown'};answer.textContent='Ответ не подтверждён. Автоматический повтор отключён.';state.textContent=modelLabels[model]+' · Не подтверждено';return;}
       round.results[slot] = { status: "success", content: result.content };
       answer.textContent = result.content;
@@ -516,6 +521,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
         } catch { round.results[slot].unsaved = true; state.textContent += " · Ответ не сохранён, скопируй его"; }
       }
     } catch (error) {
+      if(!current())return;
       round.results[slot] = { status: sharedRequested ? "unknown" : "error" };
       answer.textContent = error.message || "Не удалось получить ответ.";
       state.textContent = modelLabels[model] + " · Ошибка";
@@ -530,6 +536,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     $("#compareStatus").textContent = "Выполняем " + slots.length + " " + (slots.length === 1 ? "запрос" : "запроса") + " GenAPI…";
     try { await Promise.all(slots.map(slot => compareSlot(slot, round))); }
     finally {
+      if(comparison!==round||currentUser?.id!==round.owner)return;
       compareBusy = false; compareControls().forEach(control => { control.disabled = false; });
       compareFiles.lock(false);
       compareResearch.lock(false);
@@ -557,6 +564,53 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     });
     updateCompareModel(slot);
   }
+  function compareNativeCurrent(q){return comparison===q&&currentUser?.id===q.owner&&sharedMulti===q.client;}
+  function compareNativeUnresolved(q){if(!q.nativeRound)return true;const r=q.nativeRound;return r.uploadPending||r.status==='receipt_unconfirmed'||['ready','claimed','settlement_unknown'].includes(r.status)||r.status==='stopped'&&(r.canResume||r.canRetry||r.canSkip||r.canReconcile||r.researchCancelRequested&&['queued','running','unknown'].includes(r.researchStatus));}
+  function compareNativePanel(q){
+    if(!compareNativeCurrent(q))return;let panel=$("#compareNativeActions");if(!panel){panel=document.createElement("div");panel.id="compareNativeActions";panel.className="workflow-actions";$("#compareStatus").after(panel);}panel.replaceChildren();
+    const r=q.nativeRound;if(!r)return;
+    const unsettled=compareNativeUnresolved(q);
+    compareControls().forEach(c=>c.disabled=compareBusy||unsettled);compareFiles.lock(compareBusy||unsettled);compareResearch.lock(compareBusy||unsettled);
+    for(const slot of [1,2]){const p=q.participants[slot-1],reply=r.replies?.find(x=>x.modelId===p.modelId&&x.index===slot-1),answer=$("#compareAnswer"+slot),state=$("#compareState"+slot);$("#compareRetry"+slot).hidden=true;
+      if(reply){q.results[slot]={status:"success",content:reply.text};answer.textContent=reply.text;answer.classList.remove("muted-answer");researchUI?.renderAnswer({...reply,content:reply.text,research_job_id:reply.researchId},answer);state.textContent=p.name+" · Готово";$("#compareCopy"+slot).disabled=false;}
+      else {$("#compareCopy"+slot).disabled=true;answer.textContent=r.researchMode&&r.researchStatus!=="ready"?"Идёт общее исследование; ответ ещё не сформирован.":"Ответ пока не подтверждён.";state.textContent=p.name+" · "+(r.status==="settlement_unknown"?"Неподтверждённый результат":"Ожидание");}
+    }
+    const count=Object.values(q.results).filter(x=>x.status==="success").length;
+    $("#compareStatus").textContent=r.uploadPending?"Файлы ожидают подтверждения. Продолжить загрузку можно в Мульти-ИИ.":r.status==="completed"?"Готово ответов: "+count+" из 2. Сравнение сохранено в истории Мульти-ИИ.":r.status==="receipt_unconfirmed"?"Создание сравнения не подтверждено. Проверь тот же раунд, не запускай повторно.":r.researchCancelState==="cancellation_pending"?"Отмена запрошена; ждём подтверждения начатых шагов.":"Сравнение: "+(r.researchStatus||r.status)+". Ответов "+count+" из 2. История сохраняется на сервере.";
+    const add=(name,action,disabled=false)=>{const b=document.createElement("button");b.type="button";b.className="outline-btn";b.textContent=name;b.disabled=disabled;b.addEventListener("click",action);panel.append(b);};
+    if(unsettled&&!r.uploadPending){
+      add("Проверить состояние",()=>checkNativeComparison(q,false),compareBusy);
+      if(r.status==="ready"&&!r.researchCancelRequested)add("Продолжить",()=>checkNativeComparison(q,true),compareBusy);
+      if(["ready","claimed"].includes(r.status)||r.researchCancelRequested&&["queued","running","unknown"].includes(r.researchStatus))add(r.researchCancelRequested?"Проверить отмену":"Остановить",async()=>{if(q.stopping||!compareNativeCurrent(q)||!confirm("Остановить сравнение? Уже начатый запрос может быть оплачен."))return;q.stopping=true;try{const next=r.researchMode?await q.client.cancelResearch(r,true):await q.client.control(r,"stop");if(compareNativeCurrent(q)){q.nativeRound=next;compareNativePanel(q);}}catch{if(compareNativeCurrent(q))toast("Остановка не подтверждена.");}finally{q.stopping=false;}});
+    }
+    if(r.chatId)add("Открыть в Мульти-ИИ",async()=>{if(compareBusy||!compareNativeCurrent(q))return;await loadSharedMultiList();if(!compareNativeCurrent(q))return;const row=sharedMultiRows.find(x=>x.chat_id===r.chatId&&x.branch_id===r.branchId);if(row){go("multi");await openSharedMulti(row);}else toast("Обнови список Мульти-ИИ.");},compareBusy);
+    if(unsettled)add("Оставить в истории и закрыть сравнение",()=>{if(compareBusy||!compareNativeCurrent(q)||!confirm("Незавершённый раунд останется доступен в Мульти-ИИ. Не запускай этот же запрос снова."))return;resetComparison(true);},compareBusy);
+  }
+  async function checkNativeComparison(q,proceed){
+    if(compareBusy||!compareNativeCurrent(q)||!q.nativeRound?.id)return;compareBusy=true;compareNativePanel(q);
+    try{const r=await q.client.status(q.nativeRound.id);if(!compareNativeCurrent(q))return;if(r.chatId!==q.nativeRound.chatId||r.branchId!==q.nativeRound.branchId||r.discussionMode!=="independent")throw Error("Независимый раунд не подтверждён.");q.nativeRound=r;compareNativePanel(q);
+      if(proceed&&r.status==="ready"&&!r.researchCancelRequested){const next=await q.client.run({...r,interrupted:false},state=>{if(!compareNativeCurrent(q))throw Error("Account changed");q.nativeRound=state;compareNativePanel(q);});if(compareNativeCurrent(q))q.nativeRound=next;}
+    }catch(error){if(compareNativeCurrent(q))toast(error.message||"Сравнение не подтверждено.");}
+    finally{if(compareNativeCurrent(q)){compareBusy=false;compareNativePanel(q);await loadSharedMultiList();}}
+  }
+  async function startNativeComparison(prompt,models,mode,hasFiles){
+    const client=sharedMulti,owner=currentUser?.id;if(!client||!owner)throw Error("Серверное сравнение пока недоступно.");
+    if(mode!=="off"&&(!sharedMultiCaps?.nativeResearch||prompt.trim().length>500))throw Error("Совместное исследование пока недоступно или запрос слишком длинный.");
+    if(hasFiles&&!sharedMultiCaps?.richAttachments)throw Error("Вложения сравнения пока недоступны.");
+    const participants=client.participants(models);
+    if(!confirm("Запустить независимое сравнение? Ответы участников сохранятся на сервере. "+(mode!=="off"?"В поиск уйдёт только введённый запрос. ":"")+(hasFiles?"Файлы будут переданы выбранным моделям. ":"")+"Запросы могут быть оплачены отдельно."))return;
+    const q={native:true,owner,client,participants,models,prompt,results:{},nativeRound:null,stopping:false};comparison=q;compareBusy=true;compareControls().forEach(c=>c.disabled=true);compareFiles.lock(true);compareResearch.lock(true);
+    try{
+      const files=hasFiles?await compareFiles.preparedFiles():[];if(!compareNativeCurrent(q))return;if(hasFiles&&!files.length)throw Error("Вложения не подготовлены.");
+      const args={chatId:crypto.randomUUID(),branchId:crypto.randomUUID(),roundId:crypto.randomUUID(),prompt,participants,sequential:false,sharePreviousRounds:false};
+      q.nativeRound={id:args.roundId,chatId:args.chatId,branchId:args.branchId,status:"receipt_unconfirmed",interrupted:true};
+      const r=mode!=="off"?await client.startResearch({...args,mode,confirmed:true,withFiles:hasFiles,files}):await client.startWithFiles({...args,files});if(!compareNativeCurrent(q))return;
+      q.nativeRound=r;if(!r.uploadPending&&r.status!=="receipt_unconfirmed"&&r.discussionMode!=="independent")throw Error("Независимый режим не подтверждён; запросы моделей не запущены.");
+      if(!hasFiles||r.preparedConfirmed)compareFiles.clear();compareNativePanel(q);
+      if(!r.interrupted&&!r.uploadPending&&r.status==="ready"&&r.discussionMode==="independent"){const next=await client.run(r,state=>{if(!compareNativeCurrent(q))throw Error("Account changed");q.nativeRound=state;compareNativePanel(q);});if(compareNativeCurrent(q))q.nativeRound=next;}
+    }catch(error){if(compareNativeCurrent(q))toast(error.message||"Сравнение не подтверждено.");}
+    finally{if(compareNativeCurrent(q)){compareBusy=false;if(!q.nativeRound){compareControls().forEach(c=>c.disabled=false);compareFiles.lock(false);compareResearch.lock(false);}else compareNativePanel(q);await loadSharedMultiList();}}
+  }
   $("#compareRun").addEventListener("click", async () => {
     if (compareBusy) return;
     if (!currentUser) { toast("Сначала войди в аккаунт."); return; }
@@ -565,8 +619,9 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
       if(compareResearch.mode()!=="off"&&prompt.length>500)throw new Error("Для интернет-поиска сократи запрос до 500 символов.");
       const models = [$("#compareModel1").value, $("#compareModel2").value];
       if (models[0] === models[1]) { toast("Выбери две разные модели для сравнения."); return; }
-      if(sharedRequested&&(!sharedSync||compareFiles.count()||compareResearch.mode()!=='off')){toast('В общей проверке сравнения пока доступен только независимый текстовый запрос.');return;}
-      comparison = { prompt, models, results: {}, attachments: [],messageId:crypto.randomUUID(),attemptIds:{1:crypto.randomUUID(),2:crypto.randomUUID()} };
+      if(sharedRequested&&!sharedSync){toast("Серверное сравнение пока недоступно.");return;}
+      if(sharedRequested&&(compareFiles.count()||compareResearch.mode()!=='off')){await startNativeComparison(prompt,models,compareResearch.mode(),compareFiles.count()>0);return;}
+      comparison = { owner:currentUser.id,prompt, models, results: {}, attachments: [],messageId:crypto.randomUUID(),attemptIds:{1:crypto.randomUUID(),2:crypto.randomUUID()} };
       const requestedCompareFiles=compareFiles.count()>0;
       if (requestedCompareFiles || compareResearch.mode()!=="off") {
         compareBusy = true; compareFiles.lock(true); compareControls().forEach(control => { control.disabled = true; });
@@ -1671,7 +1726,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     if(sharedRequested){
       const {createSharedHistoryClient}=await import('./shared-history-client.mjs');
       const {createNativeMultiClient}=await import('./shared-native-multi-client.mjs');
-      sharedSync=await createSharedHistoryClient(supabase,{enabled:true,onInvalidate:()=>{chats=[];activeChatId=null;sharedMultiRows=[];sharedMultiCaps=null;sharedMultiCatalog=[];nativeMultiState=null;currentMultiChatId=null;multiSending=false;multiOpening=false;multiFiles.clear();multiFiles.lock(false);multiResearch.lock(false);$('#multiMessageInput').disabled=false;$('#multiChatForm button[type="submit"]').disabled=false;$('#multiMessages').replaceChildren();$('#multiChatList').replaceChildren();renderHistory();renderChat();}});
+      sharedSync=await createSharedHistoryClient(supabase,{enabled:true,onInvalidate:()=>{resetComparison(true);chats=[];activeChatId=null;sharedMultiRows=[];sharedMultiCaps=null;sharedMultiCatalog=[];nativeMultiState=null;currentMultiChatId=null;multiSending=false;multiOpening=false;multiFiles.clear();multiFiles.lock(false);multiResearch.lock(false);$('#multiMessageInput').disabled=false;$('#multiChatForm button[type="submit"]').disabled=false;$('#multiMessages').replaceChildren();$('#multiChatList').replaceChildren();renderHistory();renderChat();}});
       sharedMulti=createNativeMultiClient(sharedSync.nativeMulti,{transport:sharedSync,owner:currentUser.id});activeChatId=null;await reloadSharedHistory();await loadLatestMultiChat();return;
     }
     await loadLatestMultiChat();

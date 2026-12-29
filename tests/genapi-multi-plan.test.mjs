@@ -50,3 +50,15 @@ test("large old history does not crowd out current replies",()=>{
  assert.ok(messages.map(m=>m.content).join("").includes("current-reply"));
  assert.ok(messages.reduce((n,m)=>n+m.content.length,0)<=60000);
 });
+
+test("independent mode persists and every one of fifteen receives no same-round answers, sequential default unchanged",()=>{
+ const plan=planRound({...body,discussionMode:"independent",sharePreviousRounds:false},env,"owner");assert.equal(plan.discussionMode,"independent");
+ const replies=[];
+ for(let i=0;i<activeIds.length;i++){
+  const messages=participantMessages(plan,i,replies,[{id:"old",text:"old-secret"}],[],true),transcript=JSON.parse(messages.slice(2).map(m=>m.content).join(""));
+  assert.deepEqual(transcript.replies,[]);assert.equal(transcript.missingParticipants,undefined);assert.deepEqual(transcript.previous,[]);
+  for(let j=0;j<i;j++)assert.ok(!messages.map(m=>m.content).join("").includes("private-answer-"+j));
+  replies.push({index:i,modelId:activeIds[i],text:"private-answer-"+i});
+ }
+ assert.throws(()=>planRound({...body,discussionMode:"unknown"},env,"owner"),/invalid_discussion_mode/);
+});

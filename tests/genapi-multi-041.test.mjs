@@ -192,3 +192,11 @@ test("all Grok routes use exact IDs and limits on independent Multi-ИИ calls; 
   assert.equal(result.ok,true,slug);assert.equal(calls,1);
  }
 });
+
+test("independent advance never queries memory using sibling replies or includes current-round shared memory",async()=>{
+ const x=fixture(2);x.state.plan={...x.state.plan,discussionMode:"independent",sharePreviousRounds:true};x.state.previous=[{id:"old-history",role:"user",text:"old context"}];
+ await advanceRound041({...x,roundId:"r",userId:"u",authorize:async()=>true,expectedIndex:0,reply:async({modelId})=>({ok:true,modelId,text:"SIBLING_SECRET"})});
+ const query=[];let delivered=false;
+ await advanceRound041({...x,roundId:"r",userId:"u",expectedIndex:1,authorize:async()=>true,memoryStore:{loadAuthorized:async p=>{query.push(p.query);return [{id:"memory1",text:"NEW_SIBLING_MEMORY",visibility:"shared",sourceMessageIds:["current-round"]}];}},reply:async({modelId,messages})=>{delivered=true;const combined=messages.map(m=>m.content).join("");assert.ok(!combined.includes("SIBLING_SECRET"));assert.ok(!combined.includes("NEW_SIBLING_MEMORY"));return {ok:true,modelId,text:"second independent"};}});
+ assert.equal(delivered,true);assert.deepEqual(query,["Synthetic conversation"]);assert.equal(x.state.status,"completed");
+});

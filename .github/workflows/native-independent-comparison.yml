@@ -1,0 +1,13 @@
+name: Native independent comparison (isolated)
+on:
+  push:
+    branches: ['work/119-native-independent-comparison-20261229']
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --check app.js && node --test shared-history-client.test.mjs shared-history-rich-client.test.mjs shared-native-multi-client.test.mjs docs/web-interop-preview/shared-native-multi-grounded-receipts.test.mjs
+      - run: npm ci --ignore-scripts && npm test
