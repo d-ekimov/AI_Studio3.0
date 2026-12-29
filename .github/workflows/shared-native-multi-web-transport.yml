@@ -1,0 +1,13 @@
+name: Native Multi web rich transport
+on:
+  push:
+    branches: ['work/103-web-native-multi-rich-transport-20261229']
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --test shared-history-client.test.mjs shared-history-rich-client.test.mjs
+      - run: npm ci --ignore-scripts && npm test

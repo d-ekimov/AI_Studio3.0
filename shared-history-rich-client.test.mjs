@@ -52,3 +52,21 @@ test("combined ready batch requires re-use and lost prepare cannot send a new re
  const r=await c.sendFiles(id,2,"chatgpt","question",[],{researchMode:"deep",confirmed:true,useExisting:true});
  assert.equal(r.state,"queued");assert.equal(r.request,prepareRequest);assert.equal(f.calls.filter(x=>x.url.endsWith("research_prepare_files_v2")).length,1);assert.equal(f.calls.filter(x=>x.url.endsWith("/genapi")).length,0);
 });
+
+test("native rich upload and cleanup transport uses exact owner, batch, and fixed native routes",async()=>{
+ const branch="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa93",round="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa94",rq="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa95",models=["gpt-6-sol","gemini-3-7-flash"],ticket="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa96";let uploaded=false;
+ const batchDto=()=>({state:uploaded?"ready":"prepared",batch,chatId:id,branchId:branch,roundId:round,modelIds:models,items:[{...descriptor,state:uploaded?"received":"pending"}]});
+ const f=fixture((url,body)=>{
+  if(url.endsWith("multi_041_upload_prepare_v3")){assert.equal(body.p_expected,owner);assert.deepEqual(body.p_models,models);assert.equal(body.p_round,round);assert.equal(body.p_request,rq);assert.equal(body.p_files[0].sha256.length,64);return batchDto();}
+  if(url.endsWith("multi_041_upload_status_v2")||url.endsWith("multi_041_upload_for_branch_v2"))return batchDto();
+  if(url.endsWith("shared-native-multi-storage")){uploaded=true;return {state:"received"};}
+  if(url.endsWith("multi_041_pending_uploads_v2"))return {state:"ready",rows:[batchDto()],next_after:null};
+  if(url.endsWith("multi_041_cleanup_prepare_v2")){assert.equal(body.p_confirmed,true);assert.equal(body.p_batch,batch);return {state:"deleting",ticket};}
+  if(url.endsWith("/genapi")){assert.deepEqual(body,{action:"multi-cleanup-run",clientControlsVersion:1,ticket});return {state:"deleted"};}
+  throw Error("unexpected");
+ });const c=await createSharedHistoryClient(f.args,f.options);
+ assert.equal((await c.nativeUploadPrepare(id,branch,round,rq,[file],["gpt-6-sol","grok-4-6"])).state,"model_unavailable");assert.equal(f.calls.length,0);
+ assert.equal((await c.nativeUploadPrepare(id,branch,round,rq,[file],models)).state,"prepared");assert.equal((await c.nativeUploadReady(batch,[file])).state,"ready");
+ const raw=f.calls.find(x=>x.url.endsWith("shared-native-multi-storage"));assert.equal(await raw.body.text(),"synthetic");assert.equal(raw.headers["x-ravdic-upload-batch"],batch);assert.equal(raw.headers["x-ravdic-upload-item"],item);
+ assert.equal((await c.nativePendingUploads())[0].roundId,round);assert.equal((await c.nativeCleanupPrepare(id,batch,rq,false)).state,"consent_required");assert.equal((await c.nativeCleanupPrepare(id,batch,rq,true)).ticket,ticket);assert.equal((await c.nativeCleanupRun(ticket)).state,"deleted");
+});
