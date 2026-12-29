@@ -3,6 +3,7 @@ import { authenticatedUser, AuthError } from "../_shared/auth.mjs";
 import { researchStore } from "../_shared/research-store.mjs";
 import { postGenapiChat } from "../_shared/genapi-transport.mjs";
 import { createTavily,boundedJson,searchResults,extractedResults,researchContext,jsonObject,cleanText } from "./core.mjs";
+import { recordTavilyReportedUsage } from "./tavily-usage-evidence.mjs";
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const uuid=value=>{if(!UUID.test(value||""))throw new Error("Некорректный идентификатор исследования.");return value;};
 const credits=(data,reserved)=>Number.isFinite(data?.usage?.credits)?data.usage.credits:reserved;
@@ -33,27 +34,30 @@ export async function researchStep(job,{env,fetcher=fetch,store=researchStore(en
    const index=work.searchIndex||0;
    await begin("search:"+index,job.mode==="deep"?2:1);
    const data=await tavily.search(work.queries[index],job.mode==="deep");
+   const usage=await recordTavilyReportedUsage({enabled:env("RAVDIC_RESEARCH_USAGE_EVIDENCE")==="true",store,job,callId,endpoint:"search",reserved:job.mode==="deep"?2:1,data});
    const urls=[...(work.urls||[])];
    for(const item of searchResults(data)){if(!urls.some(old=>old.url===item.url)&&urls.filter(old=>new URL(old.url).hostname===new URL(item.url).hostname).length<2)urls.push(item);}
    work.urls=urls.slice(0,job.mode==="deep"?10:5);work.searchIndex=index+1;
    if(!work.urls.length&&work.searchIndex===work.queries.length)throw new Error("Поиск не нашёл подходящих публичных источников.");
-   await finish(work,work.searchIndex<work.queries.length?"search":"extract","Поиск "+work.searchIndex+" из "+work.queries.length+" завершён; выбрано страниц: "+work.urls.length+".",[],null,credits(data,job.mode==="deep"?2:1));return;
+   await finish(work,work.searchIndex<work.queries.length?"search":"extract","Поиск "+work.searchIndex+" из "+work.queries.length+" завершён; выбрано страниц: "+work.urls.length+".",[],null,usage?.limiterCredits??credits(data,job.mode==="deep"?2:1));return;
   }
   if(job.phase==="extract"){
    const index=work.extractIndex||0,items=work.urls.slice(index,index+5);
    if(!items.length)throw new Error("Нет страниц для чтения.");
    await begin("extract:"+index,1);
-   const data=await tavily.extract(items),rows=extractedResults(data,items),previous=await store.sources(job.id);
+   const data=await tavily.extract(items);
+   const usage=await recordTavilyReportedUsage({enabled:env("RAVDIC_RESEARCH_USAGE_EVIDENCE")==="true",store,job,callId,endpoint:"extract",reserved:1,data});
+   const rows=extractedResults(data,items),previous=await store.sources(job.id);
    const sources=rows.map((row,i)=>({...row,label:"S"+(previous.length+i+1)}));
    work.extract_diagnostics={returned:Array.isArray(data.results)?data.results.length:0,failed:Array.isArray(data.failed_results)?data.failed_results.length:0,requested:items.length,
     fields:(Array.isArray(data.results)?data.results:[]).map(row=>({matched:items.some(item=>item.url===row.url),raw_type:typeof row.raw_content,raw_length:typeof row.raw_content==="string"?row.raw_content.length:0,content_type:typeof row.content,content_length:typeof row.content==="string"?row.content.length:0})).slice(0,5)};
    work.extractIndex=index+items.length;work.failed=[...(work.failed||[]),...items.filter(item=>!rows.some(row=>row.url===item.url)).map(item=>({url:item.url,title:item.title,status:"unavailable"}))];
    const complete=work.extractIndex>=work.urls.length;
    if(complete&&!previous.length&&!sources.length){
-    await store.rest("research_calls?id=eq."+callId,"PATCH",{status:"succeeded",finished_at:new Date().toISOString(),actual:credits(data,1)});callId=null;
+    await store.rest("research_calls?id=eq."+callId,"PATCH",{status:"succeeded",finished_at:new Date().toISOString(),actual:usage?.limiterCredits??credits(data,1)});callId=null;
     await store.rest("research_jobs?id=eq."+job.id+"&status=eq.running","PATCH",{status:"failed",work,error:"Не удалось прочитать страницы. Одних поисковых сниппетов недостаточно.",lease_until:null});return;
    }
-   await finish(work,complete?(job.mode==="deep"?"analyse":"ready"):"extract","Прочитано источников: "+(previous.length+sources.length)+"; недоступно: "+work.failed.length+".",sources,null,credits(data,1));return;
+   await finish(work,complete?(job.mode==="deep"?"analyse":"ready"):"extract","Прочитано источников: "+(previous.length+sources.length)+"; недоступно: "+work.failed.length+".",sources,null,usage?.limiterCredits??credits(data,1));return;
   }
   if(job.phase==="analyse"){
    await begin("analyse",0);
