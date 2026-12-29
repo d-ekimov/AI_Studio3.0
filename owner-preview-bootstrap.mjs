@@ -1,4 +1,4 @@
-import {mountOwnerWebPilot} from './owner-web-pilot.mjs?v=20261229-060';
+import {mountOwnerWebPilot} from './owner-web-pilot.mjs?v=20261229-061';
 // Deliberately disabled in the release candidate. Enable only in a separately approved exact owner web deployment.
 export const OWNER_PREVIEW_PAGE_ENABLED=true;
 // Owner approved this exact read-only closed-page release. RPC still enforces a single server-side pilot account. No URL/local-storage toggle.

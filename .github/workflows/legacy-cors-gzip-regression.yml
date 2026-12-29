@@ -1,0 +1,26 @@
+name: Legacy history cross-origin response regression
+on:
+  push:
+    branches: ['work/061-legacy-history-browser-response-20261229']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: node --check owner-web-pilot.mjs && node --check owner-preview-bootstrap.mjs
+      - run: node --test docs/web-interop-preview/legacy-envelope-reader-v2.test.mjs docs/web-interop-preview/legacy-envelope-ui-v2.test.mjs docs/web-interop-preview/owner-legacy-history-integration.test.mjs
+      - name: Real browser hidden Content-Encoding fixture, no live data
+        run: |
+          set -euo pipefail
+          browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          profile="$(mktemp -d)"
+          "$browser" --headless --no-sandbox --disable-gpu --disable-background-networking --disable-component-update --remote-debugging-port=9223 --user-data-dir="$profile" about:blank >/tmp/legacy-cors.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$profile" 2>/dev/null || true' EXIT
+          node docs/web-interop-preview/legacy-cors-gzip-browser.mjs
