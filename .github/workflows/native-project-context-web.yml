@@ -1,0 +1,13 @@
+name: Native project context in web Multi UI
+on:
+  push:
+    branches: ['work/133-native-project-context-web-20261229']
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --check app.js && node --check shared-native-multi-client.mjs && node --check shared-history-client.mjs
+      - run: npm ci --ignore-scripts && node --test shared-native-multi-client.test.mjs shared-history-client.test.mjs && npm test

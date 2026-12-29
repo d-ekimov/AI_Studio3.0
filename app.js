@@ -50,7 +50,7 @@
   let tasks = [];
   let projects = [];
   let workspaceClient=null,workspaceView=null,workspaceState="loading",workspacePending=false,workspaceBusy=false,workspaceShowArchived=false,workspaceTaskFilter="all";
-  let chatProject=null;
+  let chatProject=null,multiProject=null;
 
   let toastTimer;
   const toast = (msg) => { const el=$("#toast"); el.textContent=msg; el.classList.add("show"); clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.classList.remove("show"),2600); };
@@ -232,6 +232,37 @@ function renderSidebarProfile(user) {
         if(client!==sharedSync||owner!==currentUser?.id)return false;const id=$("#projectLinkedChat")?.value;if(!rows.some(c=>c.id===id))return false;await openSharedChat(id);return true;
       },[{id:"projectLinkedChat",label:"Переписка",value:rows[0].id,options:rows.map(c=>({value:c.id,label:c.title}))}]);
     }catch{toast("Связанные переписки пока недоступны.");}
+  }
+
+  function renderMultiProjectAttachment(){
+    if(!sharedRequested)return;let bar=$("#multiProjectAttachment");if(!bar){bar=document.createElement("div");bar.id="multiProjectAttachment";bar.className="workflow-status workspace-toolbar";$("#multiChatForm").before(bar);}
+    bar.replaceChildren();
+    const add=(name,action,disabled=false)=>{const b=document.createElement("button");b.type="button";b.className="outline-btn";b.textContent=name;b.disabled=disabled;b.addEventListener("click",action);bar.append(b);};
+    add(multiProject?"Выбрать другой проект":"Прикрепить проект",()=>chooseMultiProject(),multiSending||multiOpening||!sharedMultiCaps?.nativeProject||!workspaceClient);
+    if(multiProject){const label=document.createElement("span");label.textContent="Проект: "+multiProject.name+" · версия "+multiProject.revision;bar.append(label);add("Убрать",()=>{multiProject=null;renderMultiProjectAttachment();},multiSending||multiOpening);}
+  }
+  async function chooseMultiProject(preselected=null){
+    if(multiSending||multiOpening||!sharedMulti||!workspaceClient||!sharedMultiCaps?.nativeProject){toast("Проекты Мульти-ИИ пока недоступны.");return;}const client=sharedMulti,owner=currentUser?.id,chat=nativeMultiState;
+    try{await loadProjectsAndTasks();if(sharedMulti!==client||currentUser?.id!==owner||nativeMultiState!==chat||!workspaceEditable())return;
+      const revision=workspaceView.revision,rows=projects.slice();if(!rows.length){toast("Сначала создай проект.");return;}
+      if(preselected!==null&&!rows.some(p=>p.id===preselected)){toast("Проект недоступен.");return;}
+      openDialog("Проект Мульти-ИИ","Выбранные модели получат сохранённый контекст проекта. Интернет-поиск получит только текст запроса.","Прикрепить",()=>{
+        if(sharedMulti!==client||currentUser?.id!==owner||nativeMultiState!==chat||!workspaceEditable()||workspaceView.revision!==revision){toast("Проекты изменились. Выбери заново.");return false;}
+        const p=rows.find(p=>p.id===$("#multiProjectChoose")?.value);if(!p)return false;multiProject={id:p.id,name:p.name,revision,owner};renderMultiProjectAttachment();return true;
+      },[{id:"multiProjectChoose",label:"Проект",value:preselected||rows[0].id,options:rows.map(p=>({value:p.id,label:p.name+(p.archived?" (архив)":"")}))}]);
+    }catch{toast("Не удалось подтвердить проекты.");}
+  }
+  async function showLinkedNativeProjectChats(p){
+    const client=sharedSync,owner=currentUser?.id;if(!client||!workspaceEditable()||!sharedMulti)return;
+    try{const rows=await client.nativeProjectChats(p.id);if(client!==sharedSync||owner!==currentUser?.id||!projects.some(x=>x.id===p.id))return;
+      if(!rows.length){openDialog("Мульти-ИИ проекта","Связанных обсуждений пока нет.","Закрыть",()=>{});return;}
+      openDialog("Мульти-ИИ проекта","Открой связанное обсуждение.","Открыть",async()=>{
+        if(client!==sharedSync||owner!==currentUser?.id)return false;const key=$("#projectLinkedMulti")?.value,selected=rows.find(x=>x.chatId+":"+x.branchId===key);if(!selected)return false;
+        await loadSharedMultiList();if(client!==sharedSync||owner!==currentUser?.id)return false;
+        const row=sharedMultiRows.find(x=>!x.legacy&&x.chat_id===selected.chatId&&x.branch_id===selected.branchId);if(!row){toast("Обсуждение недоступно.");return false;}
+        go("multi");await openSharedMulti(row);return true;
+      },[{id:"projectLinkedMulti",label:"Обсуждение",value:rows[0].chatId+":"+rows[0].branchId,options:rows.map(c=>({value:c.chatId+":"+c.branchId,label:c.title||"Новый диалог"}))}]);
+    }catch{toast("Связанные обсуждения пока недоступны.");}
   }
   function renderCanonicalProjectCard(card,container){
     const s=card.snapshot,p=s.project,details=document.createElement("details");details.className="research-panel project-context-card";
@@ -718,6 +749,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     const text = document.createElement("div");
     text.className = "multi-message-content";
     text.textContent = content;
+    if(sharedRequested&&role==="user"&&metadata.project_context)renderCanonicalProjectCard({snapshot:metadata.project_context},text);
     researchUI?.renderAnswer({...metadata,content},text);
     attachmentsUI.renderSaved(files, text);
 
@@ -1076,7 +1108,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     multiResearch.clear();
     if(sharedRequested&&multiFiles.count()&&!confirm('Сбросить локально выбранные файлы при переходе в новый диалог?'))return;
     if(sharedRequested)multiFiles.clear();
-    nativeMultiState=null;currentMultiChatId = null;if(sharedRequested){multiControlsPanel();nativePreviousToggle().checked=true;}
+    nativeMultiState=null;currentMultiChatId = null;multiProject=null;if(sharedRequested){multiControlsPanel();nativePreviousToggle().checked=true;renderMultiProjectAttachment();}
     $("#multiRunStatus").textContent = "Новый диалог. Выбери участников и отправь задачу.";
 
     const box = $("#multiMessages");
@@ -1115,7 +1147,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
   }
   function nativeControlButton(panel,label,fn,disabled=false){const b=document.createElement('button');b.type='button';b.className='outline-btn';b.textContent=label;b.disabled=disabled;b.addEventListener('click',fn);panel.appendChild(b);}
   function renderNativeRound(round){
-    const panel=multiControlsPanel();if(!round)return;
+    renderMultiProjectAttachment();const panel=multiControlsPanel();if(!round)return;
     const status=round.status,active=['ready','claimed','settlement_unknown','stopped','receipt_unconfirmed'].includes(status);
     $('#multiRunStatus').textContent=status==='completed'?'Обсуждение завершено. История сохранена на сервере.':status==='receipt_unconfirmed'?'Создание раунда не подтверждено. Проверь состояние, не отправляй заново.':status==='settlement_unknown'?'Результат участника не подтверждён. Автоповтор отключён.':'Состояние раунда: '+status;
     if(active)nativeControlButton(panel,'Проверить состояние',async()=>{if(multiSending)return;try{const client=sharedMulti,current=nativeMultiState,r=await client.status(round.id);if(sharedMulti!==client||nativeMultiState!==current)return;current.round=r;if(current.awaitingRich&&r.attachments?.length){current.awaitingRich=false;multiFiles.clear();$('#multiMessageInput').value='';}renderNativeRound(r);await refreshNativeMessages();}catch{toast('Сервер не подтвердил состояние.');}},multiSending);
@@ -1162,7 +1194,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
       const caps=await client.capabilities();
       const [native,legacy,pending,catalog]=await Promise.all([client.listAll(),supabase.from('multi_ai_chats').select('id,title,updated_at,selected_models,sequential_mode').eq('user_id',owner).order('updated_at',{ascending:false}),client.pendingUploads(),client.models().catch(()=>null)]);
       if(currentUser?.id!==owner||sharedMulti!==client||!sharedSync)return;if(legacy.error)throw Error('Legacy history unavailable');
-      sharedMultiCaps=caps;if(catalog){sharedMultiCatalog=catalog;renderNativeCatalog(catalog);}
+      sharedMultiCaps=caps;renderMultiProjectAttachment();if(catalog){sharedMultiCatalog=catalog;renderNativeCatalog(catalog);}
       const nativeIds=new Set(native.map(x=>x.chat_id)),keys=new Set(native.map(x=>x.chat_id+':'+x.branch_id));
       sharedMultiRows=[...native.map(row=>({...row,pending:pending.find(b=>b.chatId===row.chat_id&&b.branchId===row.branch_id)||null})),...(legacy.data||[]).filter(x=>!nativeIds.has(x.id)).map(x=>({...x,chat_id:x.id,legacy:true})),...pending.filter(b=>!keys.has(b.chatId+':'+b.branchId)).map(b=>({chat_id:b.chatId,branch_id:b.branchId,title:'Незавершённая загрузка',pending:b,pendingOnly:true,participants:b.modelIds.map(modelId=>({modelId}))}))];
       list.replaceChildren();
@@ -1190,9 +1222,9 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
   }
   async function openSharedMulti(row){
     if(multiSending||multiOpening||!currentUser)return;
-    const switched=currentMultiChatId!==row.chat_id;
+    const switched=currentMultiChatId!==row.chat_id||(!row.legacy&&nativeMultiState?.branchId!==row.branch_id);
     if(switched&&multiFiles.count()&&!confirm('Сбросить локально выбранные вложения при открытии другого диалога?'))return;
-    if(switched)multiFiles.clear();multiOpening=true;multiResearch.clear();const client=sharedMulti,owner=currentUser.id;
+    if(switched){multiFiles.clear();multiProject=null;}multiOpening=true;renderMultiProjectAttachment();multiResearch.clear();const client=sharedMulti,owner=currentUser.id;
     try{
       if(row.legacy){await client.capabilities();const r=await supabase.from('multi_ai_messages').select('id,role,model_key,speaker,content,created_at,attachments,research_job_id,citations').eq('chat_id',row.chat_id).order('created_at',{ascending:true});if(r.error||currentUser?.id!==owner||sharedMulti!==client)throw Error('Legacy history unavailable');await client.capabilities();if(currentUser?.id!==owner||sharedMulti!==client)return;currentMultiChatId=row.chat_id;nativeMultiState={legacy:true,chatId:row.chat_id,row};const box=$('#multiMessages');box.replaceChildren();for(const m of r.data||[])addMultiMessage(m.speaker,m.content,m.role,m.attachments,m);const panel=multiControlsPanel();nativeControlButton(panel,'Подключить к общей истории',()=>bindSharedMulti(row));$('#multiRunStatus').textContent='Старая история сохранена. Для продолжения подключи её к общему серверному маршруту.';return;}
       currentMultiChatId=row.chat_id;const current={chatId:row.chat_id,branchId:row.branch_id,round:null,pending:row.pending||null,pendingOnly:row.pendingOnly===true};nativeMultiState=current;
@@ -1203,7 +1235,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
       if(row.round_id){const round=await client.status(row.round_id);if(sharedMulti!==client||currentUser?.id!==owner||nativeMultiState!==current)return;current.round=round;$("#multiAutoMode").checked=round.discussionMode!=='independent';renderNativeRound(round);}
       else{multiControlsPanel();$("#multiAutoMode").checked=true;$('#multiRunStatus').textContent='История доступна. Можно начать общий раунд.';}
       if(current.pending&&(!current.round||current.round.status==='completed'))renderNativePending(current.pending);
-    }catch{if(sharedMulti===client&&currentUser?.id===owner)toast('Не удалось открыть серверную историю Мульти-ИИ.');}finally{if(sharedMulti===client&&currentUser?.id===owner)multiOpening=false;}
+    }catch{if(sharedMulti===client&&currentUser?.id===owner)toast('Не удалось открыть серверную историю Мульти-ИИ.');}finally{if(sharedMulti===client&&currentUser?.id===owner){multiOpening=false;renderMultiProjectAttachment();}}
   }
   async function executeNativeMulti(round){
     if(multiSending||!nativeMultiState||!currentUser)return;
@@ -1215,14 +1247,16 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
   }
   async function sendSharedMulti(prompt,models,sequential,requestedFiles){
     if(!sharedMulti||multiSending||multiOpening)return;
-    const researchMode=multiResearch.mode();
+    const researchMode=multiResearch.mode(),project=multiProject;
+    if(project&&(!sharedMultiCaps?.nativeProject||project.owner!==currentUser?.id||!workspaceEditable()||workspaceView.revision!==project.revision)){toast('Проект изменился. Выбери актуальную версию заново.');return;}
+    if(project&&!confirm('Передать контекст проекта «'+project.name+'» выбранным моделям? В поиск попадёт только введённый запрос.'))return;
     if(researchMode!=='off'&&(!sharedMultiCaps?.nativeResearch||sharedMultiCaps.researchHistoryVersion!==1)){toast('Совместное исследование пока недоступно.');return;}
     if(researchMode!=='off'&&!confirm('Запустить одно общее интернет-исследование для выбранных моделей? В поисковую систему уйдёт только введённый запрос. Прикреплённые файлы используются выбранными моделями для ответов. Начатые платные шаги не повторяются автоматически.'))return;
     if(nativeMultiState?.legacy){if(!await bindSharedMulti(nativeMultiState.row))return;}
     if(nativeMultiState?.round&&['ready','claimed','stopped','settlement_unknown','receipt_unconfirmed'].includes(nativeMultiState.round.status)&&!(nativeMultiState.round.status==='stopped'&&nativeMultiState.round.researchStatus==='cancelled')){toast('Сначала продолжи или проверь прежний раунд.');return;}
     const client=sharedMulti,owner=currentUser?.id;if(!client||!owner)return;
     const previous=nativeMultiState,prior=nativePreviousToggle().checked,isOwner=()=>sharedMulti===client&&currentUser?.id===owner;
-    const input=$('#multiMessageInput'),button=$('#multiChatForm button[type="submit"]');multiSending=true;input.disabled=true;button.disabled=true;multiFiles.lock(true);multiResearch.lock(true);
+    const input=$('#multiMessageInput'),button=$('#multiChatForm button[type="submit"]');multiSending=true;input.disabled=true;button.disabled=true;multiFiles.lock(true);multiResearch.lock(true);renderMultiProjectAttachment();
     let next=null;
     try{
       const participants=client.participants(models);
@@ -1240,7 +1274,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
       const useExisting=pending?.state==='ready'&&confirm('Использовать загруженные ранее файлы: '+(pending.items||[]).map(i=>i.name).join(', ')+'?');
       if(pending?.state==='ready'&&!useExisting){renderNativePending(pending);return;}
       const args={...(previous&&!previous.legacy?{chatId:previous.chatId,branchId:previous.branchId}:{}),...(pending?.roundId?{roundId:pending.roundId}:{}),prompt,participants,sequential,sharePreviousRounds:prior};
-      const round=researchMode!=='off'?await client.startResearch({...args,mode:researchMode,confirmed:true,withFiles:rich,files,useExisting}):rich?await client.startWithFiles({...args,files,useExisting}):await client.start(args);
+      const round=project?await client.startProject({...args,project,projectConfirmed:true,mode:researchMode==='off'?null:researchMode,withFiles:rich,files,useExisting}):researchMode!=='off'?await client.startResearch({...args,mode:researchMode,confirmed:true,withFiles:rich,files,useExisting}):rich?await client.startWithFiles({...args,files,useExisting}):await client.start(args);
       if(!isOwner())return;
       if(round.uploadPending){
         const b=round.batch;if(b?.batch){currentMultiChatId=round.chatId;nativeMultiState={chatId:round.chatId,branchId:round.branchId,round:previous?.round||null,pending:b,pendingOnly:!previous||previous.pendingOnly===true};renderNativePending(b);}
@@ -1248,10 +1282,10 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
         await loadSharedMultiList();return;
       }
       currentMultiChatId=round.chatId;nativeMultiState={chatId:round.chatId,branchId:round.branchId,round,pending:null,awaitingRich:rich&&!round.preparedConfirmed};
-      if(!rich||round.preparedConfirmed){input.value='';if(rich)multiFiles.clear();}
+      if(!project&&!rich||round.preparedConfirmed){input.value='';if(rich)multiFiles.clear();if(project)multiProject=null;}renderMultiProjectAttachment();
       if(round.interrupted){renderNativeRound(round);await loadSharedMultiList();return;}next=round;
-    }catch(error){if(isOwner())toast(error.message||'Раунд не подтверждён.');}
-    finally{if(isOwner()){multiSending=false;input.disabled=false;button.disabled=false;multiFiles.lock(false);multiResearch.lock(false);if(!next){await loadSharedMultiList();if(isOwner()){if(nativeMultiState?.pending)renderNativePending(nativeMultiState.pending);else if(nativeMultiState?.round)renderNativeRound(nativeMultiState.round);}}}}
+    }catch(error){if(isOwner()){toast(error.message||'Раунд не подтверждён.');if(project&&error.message?.includes('Проект изменился'))await loadProjectsAndTasks();}}
+    finally{if(isOwner()){multiSending=false;input.disabled=false;button.disabled=false;multiFiles.lock(false);multiResearch.lock(false);renderMultiProjectAttachment();if(!next){await loadSharedMultiList();if(isOwner()){if(nativeMultiState?.pending)renderNativePending(nativeMultiState.pending);else if(nativeMultiState?.round)renderNativeRound(nativeMultiState.round);}}}}
     if(next&&isOwner())await executeNativeMulti(next);
   }
 
@@ -1528,6 +1562,8 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
         add("Задачи проекта",()=>{workspaceTaskFilter=p.id;go("tasks");renderTasks();});
         add("Обсудить с ИИ",()=>{if(chatSending)return;newChat();void chooseChatProject(p.id);},!workspaceEditable()||chatSending);
         add("Чаты проекта",()=>showLinkedProjectChats(p),!workspaceEditable()||chatSending);
+        add("Обсудить в Мульти-ИИ",()=>{if(multiSending||multiOpening)return;go("multi");void chooseMultiProject(p.id);},!workspaceEditable()||multiSending||multiOpening);
+        add("Мульти-ИИ проекта",()=>showLinkedNativeProjectChats(p),!workspaceEditable()||multiSending||multiOpening);
         add("Добавить задачу",()=>workspaceTaskDialog(null,p.id),!workspaceEditable());
         add(p.archived?"Вернуть из архива":"Архивировать",()=>workspaceChange(workspaceView.revision,{action:"project_patch",id:p.id,patch:{archived:!p.archived}}),!workspaceEditable());
         add("Удалить",()=>{if(confirm("Удалить проект? Связанные задачи останутся в личном списке."))void workspaceChange(workspaceView.revision,{action:"project_delete",id:p.id,confirmed:true},"Проект удалён.");},!workspaceEditable());
@@ -1848,7 +1884,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
       const {createSharedHistoryClient}=await import('./shared-history-client.mjs');
       const {createNativeMultiClient}=await import('./shared-native-multi-client.mjs');
       const {createCanonicalWorkspaceClient}=await import('./shared-workspace-client.mjs');
-      sharedSync=await createSharedHistoryClient(supabase,{enabled:true,onInvalidate:()=>{resetComparison(true);chatProject=null;workspaceClient=null;workspaceView=null;workspaceState='refresh_required';workspacePending=false;workspaceBusy=false;projects=[];tasks=[];if($('#appDialog').open)$('#appDialog').close();renderProjects();renderTasks();chats=[];activeChatId=null;sharedMultiRows=[];sharedMultiCaps=null;sharedMultiCatalog=[];nativeMultiState=null;currentMultiChatId=null;multiSending=false;multiOpening=false;multiFiles.clear();multiFiles.lock(false);multiResearch.lock(false);$('#multiMessageInput').disabled=false;$('#multiChatForm button[type="submit"]').disabled=false;$('#multiMessages').replaceChildren();$('#multiChatList').replaceChildren();renderHistory();renderChat();}});
+      sharedSync=await createSharedHistoryClient(supabase,{enabled:true,onInvalidate:()=>{resetComparison(true);chatProject=null;multiProject=null;workspaceClient=null;workspaceView=null;workspaceState='refresh_required';workspacePending=false;workspaceBusy=false;projects=[];tasks=[];if($('#appDialog').open)$('#appDialog').close();renderProjects();renderTasks();chats=[];activeChatId=null;sharedMultiRows=[];sharedMultiCaps=null;sharedMultiCatalog=[];nativeMultiState=null;currentMultiChatId=null;multiSending=false;multiOpening=false;multiFiles.clear();multiFiles.lock(false);multiResearch.lock(false);$('#multiMessageInput').disabled=false;$('#multiChatForm button[type="submit"]').disabled=false;$('#multiMessages').replaceChildren();$('#multiChatList').replaceChildren();renderHistory();renderChat();renderMultiProjectAttachment();}});
       sharedMulti=createNativeMultiClient(sharedSync.nativeMulti,{transport:sharedSync,owner:currentUser.id});
       try{workspaceClient=createCanonicalWorkspaceClient(sharedSync,{owner:currentUser.id});await loadProjectsAndTasks();}catch{workspaceState='refresh_required';renderProjects();renderTasks();}
       activeChatId=null;await reloadSharedHistory();await loadLatestMultiChat();return;

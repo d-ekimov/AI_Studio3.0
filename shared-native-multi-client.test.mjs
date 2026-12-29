@@ -90,3 +90,24 @@ test("normal web compare with research/files creates one independent server roun
  const s=await readFile(new URL("./app.js",import.meta.url),"utf8");const a=s.slice(s.indexOf("async function startNativeComparison"),s.indexOf('$("#compareRun").addEventListener'));
  assert.match(a,/sequential:false,sharePreviousRounds:false/);assert.match(a,/client.startResearch/);assert.match(a,/client.startWithFiles/);assert.match(a,/r.discussionMode!=="independent"/);assert.doesNotMatch(a,/compareFiles.upload\(|genapi.chat\(/);assert.match(s,/compareNativeCurrent/);
 });
+const projectCap={...researchCap,projectHistoryVersion:1,nativeProject:true},projectId="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaad01";
+const projectSnapshot={version:3,workspaceRevision:2,project:{id:projectId,name:"Private project",description:"private description",notes:"frozen",instructions:"private",archived:false,state:"idea"},tasks:[]};
+test("native canonical project start binds exact project ID/revision and requires explicit consent",async()=>{
+ const calls=[];let stale=false;
+ const c=createNativeMultiClient(async b=>{calls.push(b);if(b.action==="multi-capabilities")return projectCap;if(b.action==="multi-create-project"){if(stale)throw Object.assign(Error("conflict"),{code:"workspace_conflict"});return {...state(0),projectContext:projectSnapshot};}throw Error("unexpected "+b.action);},{owner});
+ await c.capabilities();const args={chatId:chat,branchId:branch,roundId:round,prompt:"typed",participants:parts,project:{id:projectId,revision:2,name:"client private",snapshot:"FORGED"},projectConfirmed:true};
+ await assert.rejects(c.startProject({...args,projectConfirmed:false}),/Подтвердите/);assert.equal(calls.length,1);
+ const r=await c.startProject(args);assert.equal(r.preparedConfirmed,true);assert.equal(calls[1].projectId,projectId);assert.equal(calls[1].workspaceRevision,2);assert.equal(calls[1].prompt,"typed");assert.equal(calls[1].projectHistoryVersion,1);assert.ok(!JSON.stringify(calls[1]).includes("FORGED"));assert.ok(!JSON.stringify(calls[1]).includes("client private"));
+ stale=true;await assert.rejects(c.startProject(args),/Проект изменился/);assert.equal(calls.length,3);
+});
+test("native project history uses new version and rejects unverified assistant snapshot",async()=>{
+ let role="user";const calls=[];const c=createNativeMultiClient(async b=>{calls.push(b);if(b.action==="multi-capabilities")return projectCap;return {messages:[{id:request,sequence_no:0,role,content:"typed",attachments:[],research_job_id:null,citations:[],project_context:projectSnapshot}],nextBefore:null};},{owner});
+ await c.capabilities();assert.deepEqual((await c.restoreAll(chat,branch))[0].project_context,projectSnapshot);assert.equal(calls[1].action,"multi-restore-project");assert.equal(calls[1].projectHistoryVersion,1);
+ role="assistant";await assert.rejects(c.restoreAll(chat,branch),/История проекта/);
+});
+test("native project plus file and research uses one exact batch and typed prompt without project bytes",async()=>{
+ const calls=[],t={nativeResearchStep:async()=>{},nativeUploadForBranch:async()=>({state:"ready",batch,chatId:chat,branchId:branch,roundId:round,modelIds:parts.map(x=>x.modelId),items:[]})};
+ const c=createNativeMultiClient(async b=>{calls.push(b);if(b.action==="multi-capabilities")return projectCap;if(b.action==="multi-create-project")return {...researchState(0),projectContext:projectSnapshot,attachments:[fd]};throw Error(b.action);},{owner,transport:t});
+ await c.capabilities();const x=await c.startProject({chatId:chat,branchId:branch,roundId:round,prompt:"typed query",participants:parts,project:{id:projectId,revision:2},projectConfirmed:true,mode:"web",withFiles:true,useExisting:true});
+ assert.equal(x.preparedConfirmed,true);assert.equal(calls[1].attachmentBatch,batch);assert.equal(calls[1].prompt,"typed query");assert.equal(calls[1].mode,"web");assert.equal(calls[1].projectId,projectId);assert.equal(Object.hasOwn(calls[1],"projectContext"),false);assert.equal(calls.length,2);
+});
