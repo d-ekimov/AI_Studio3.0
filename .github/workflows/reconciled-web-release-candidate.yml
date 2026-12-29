@@ -1,7 +1,7 @@
 name: Reconciled web release candidate
 on:
   push:
-    branches: ['work/201-reconciled-web-release-candidate-20261230','work/203-web-release-regression-20261230','work/220-sync-integrated-activated-regression-20261230']
+    branches: ['work/224-final-web-browser-bounded-regression-20261230']
 permissions:
   contents: read
 jobs:
@@ -22,7 +22,10 @@ jobs:
           set -euo pipefail
           browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
           profile="$(mktemp -d)"
-          "$browser" --headless --no-sandbox --disable-gpu --disable-background-networking --disable-component-update --remote-debugging-port=9223 --user-data-dir="$profile" about:blank >/tmp/legacy-cors.log 2>&1 &
+          "$browser" --headless --no-sandbox --disable-gpu --disable-background-networking --disable-component-update --remote-debugging-port=0 --user-data-dir="$profile" about:blank >/tmp/legacy-cors.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$profile" 2>/dev/null || true' EXIT
-          node docs/web-interop-preview/legacy-cors-gzip-browser.mjs
+          for i in $(seq 1 80); do [ -s "$profile/DevToolsActivePort" ] && break; sleep 0.25; done
+          test -s "$profile/DevToolsActivePort"
+          export RAVDIC_CDP_PORT="$(head -n1 "$profile/DevToolsActivePort")"
+          timeout --signal=TERM --kill-after=5s 120s node docs/web-interop-preview/legacy-cors-gzip-browser.mjs
