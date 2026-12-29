@@ -1,0 +1,3 @@
+# Historical server migration fixtures (not deployable)
+
+These eleven exact historical SQL blobs were previously stored in `supabase/migrations/` on a long-running development branch. They include old draft versions and a reviewed gallery draft corresponding to an already installed migration version. They are preserved byte-for-byte here for local/disposable tests and review. **Do not run them against Production or staging.** This candidate's actual migrations directory matches accepted web main exactly; future approved additive migrations must be prepared and verified explicitly, not inferred from these files. The release guard checks that there is no migration delta and these archived blobs are unchanged.

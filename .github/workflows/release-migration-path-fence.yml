@@ -1,0 +1,17 @@
+name: Release migration directory fence (no deployment)
+on:
+  push:
+    branches: ['work/208-web-release-migration-fence-20261230']
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: node docs/web-interop-preview/release-migration-path-fence.mjs
+      - run: npm ci
+      - run: node --test integrated-gateway-assembly.test.mjs && npm test

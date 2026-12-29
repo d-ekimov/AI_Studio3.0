@@ -1,7 +1,7 @@
 name: Media task checks (no deploy)
 on:
   push:
-    branches: [work/041-integrated-server-20261227]
+    branches: [work/041-integrated-server-20261227, work/208-web-release-migration-fence-20261230]
 permissions:
   contents: read
 jobs:
@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - run: |
           psql -h localhost -U postgres -v ON_ERROR_STOP=1 -c "create role anon; create role authenticated; create role service_role bypassrls; create schema auth; create table auth.users(id uuid primary key); insert into auth.users values ('00000000-0000-4000-8000-000000000001'),('00000000-0000-4000-8000-000000000002');"
-          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f supabase/migrations/202612270050_media_generation_tasks.sql
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f supabase/drafts/archived-migration-fixtures/202612270050_media_generation_tasks.sql
           psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f tests/media-task-postgres-smoke.sql
-          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f supabase/migrations/202612270051_media_shared_budget.sql
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f supabase/drafts/archived-migration-fixtures/202612270051_media_shared_budget.sql
           psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f tests/media-shared-budget-smoke.sql
