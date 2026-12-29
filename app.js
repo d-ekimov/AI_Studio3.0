@@ -25,8 +25,11 @@
   let chatSending = false;
   // Closed-build flag only; production default is unchanged. No fallback after selecting a shared route.
   const sharedRequested=window.RAVDIC_SHARED_SYNC_ENABLED===true;
+  const NORMAL_GALLERY_SYNC_V2=false,NORMAL_GALLERY_WRITE_V2=false;let normalGallery=null;
+  function closeNormalGallery(){normalGallery?.close();normalGallery=null;const nav=$('#galleryNav');if(nav)nav.hidden=true;}
+  async function initNormalGallery(){if(!sharedRequested||!NORMAL_GALLERY_SYNC_V2||!currentUser)return;const owner=currentUser.id;try{const [{createWebCloudGalleryPreview},{mountWebCloudGallery}]=await Promise.all([import('./cloud-gallery-preview.mjs'),import('./cloud-gallery-preview-ui.mjs')]);if(currentUser?.id!==owner)return;const api=createWebCloudGalleryPreview(supabase,{enabled:true,writeEnabled:NORMAL_GALLERY_WRITE_V2,syncV2:true,baseUrl:supabase.supabaseUrl,publishableKey:supabase.supabaseKey});const cap=await api.capability();if(currentUser?.id!==owner||!cap.enabled){api.close();return;}normalGallery=mountWebCloudGallery($('#normalCloudGallery'),api,{enabled:true,writeEnabled:cap.writeEnabled,auth:supabase.auth});if(normalGallery)$('#galleryNav').hidden=false;}catch{closeNormalGallery();}}
   let sharedSync=null,sharedMulti=null,nativeMultiState=null,sharedMultiRows=[],sharedMultiCaps=null,sharedMultiCatalog=[];
-  const pageNames = {chat:"Чат", compare:"Несколько ИИ", multi:"Мульти-ИИ", projects:"Проекты", tasks:"Задачи", models:"Модели"};
+  const pageNames = {chat:"Чат", compare:"Несколько ИИ", multi:"Мульти-ИИ", projects:"Проекты", tasks:"Задачи", gallery:"Галерея", models:"Модели"};
     const read = (key, fallback) => {
     try {
       const v = localStorage.getItem(key);
@@ -107,7 +110,7 @@ function renderSidebarProfile(user) {
 }
   
   const go = (page) => {
-    if (!pageNames[page]) return;
+    if (!pageNames[page]||page==='gallery'&&!normalGallery) return;
     $$(".page").forEach(el=>el.classList.toggle("active-page",el.id===`page-${page}`));
     $$(".nav-item").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
     $("#pageCrumb").textContent=pageNames[page];
@@ -1942,10 +1945,10 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
       const {createSharedHistoryClient}=await import('./shared-history-client.mjs');
       const {createNativeMultiClient}=await import('./shared-native-multi-client.mjs');
       const {createCanonicalWorkspaceClient}=await import('./shared-workspace-client.mjs');
-      sharedSync=await createSharedHistoryClient(supabase,{enabled:true,onInvalidate:()=>{resetComparison(true);chatProject=null;multiProject=null;workspaceClient=null;workspaceView=null;workspaceState='refresh_required';workspacePending=false;workspaceBusy=false;projects=[];tasks=[];if($('#appDialog').open)$('#appDialog').close();renderProjects();renderTasks();chats=[];activeChatId=null;sharedMultiRows=[];sharedMultiCaps=null;sharedMultiCatalog=[];nativeMultiState=null;currentMultiChatId=null;multiSending=false;multiOpening=false;multiFiles.clear();multiFiles.lock(false);multiResearch.lock(false);$('#multiMessageInput').disabled=false;$('#multiChatForm button[type="submit"]').disabled=false;$('#multiMessages').replaceChildren();$('#multiChatList').replaceChildren();renderHistory();renderChat();renderMultiProjectAttachment();}});
+      sharedSync=await createSharedHistoryClient(supabase,{enabled:true,onInvalidate:()=>{closeNormalGallery();resetComparison(true);chatProject=null;multiProject=null;workspaceClient=null;workspaceView=null;workspaceState='refresh_required';workspacePending=false;workspaceBusy=false;projects=[];tasks=[];if($('#appDialog').open)$('#appDialog').close();renderProjects();renderTasks();chats=[];activeChatId=null;sharedMultiRows=[];sharedMultiCaps=null;sharedMultiCatalog=[];nativeMultiState=null;currentMultiChatId=null;multiSending=false;multiOpening=false;multiFiles.clear();multiFiles.lock(false);multiResearch.lock(false);$('#multiMessageInput').disabled=false;$('#multiChatForm button[type="submit"]').disabled=false;$('#multiMessages').replaceChildren();$('#multiChatList').replaceChildren();renderHistory();renderChat();renderMultiProjectAttachment();}});
       sharedMulti=createNativeMultiClient(sharedSync.nativeMulti,{transport:sharedSync,owner:currentUser.id});
       try{workspaceClient=createCanonicalWorkspaceClient(sharedSync,{owner:currentUser.id});await loadProjectsAndTasks();}catch{workspaceState='refresh_required';renderProjects();renderTasks();}
-      activeChatId=null;await reloadSharedHistory();await loadLatestMultiChat();return;
+      activeChatId=null;await reloadSharedHistory();await loadLatestMultiChat();void initNormalGallery();return;
     }
     await loadProjectsAndTasks();await loadLatestMultiChat();
     
