@@ -1,4 +1,4 @@
--- Isolated candidate: project file registry and upload reservation only.
+-- Isolated candidate: project file registry, reservation, service claim/verification and CAS commit.
 -- NOT AN INSTALLABLE MIGRATION. No upload/download/delete worker yet. Default disabled; rollback.
 BEGIN;
 ALTER TABLE ravdic_shared_route_private.control ADD COLUMN project_files_ready boolean NOT NULL DEFAULT false;
@@ -102,4 +102,91 @@ BEGIN
 END $f$;
 REVOKE ALL ON FUNCTION public.ai_shared_project_file_prepare_v1(uuid,uuid,uuid,uuid,bigint,text,text,bigint,boolean) FROM PUBLIC,anon,authenticated,service_role;
 -- Do not grant execution until upload verification, cleanup, and deletion recovery are implemented and tested.
+-- Service-only upload lifecycle, bound to verified session and exact Storage metadata.
+CREATE FUNCTION public.ai_shared_project_file_claim_v1(p_owner uuid,p_session uuid,p_aal text,p_file uuid,p_claim uuid) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;ready boolean;BEGIN
+ PERFORM ravdic_shared_route_private.assert_service_claim_owner(p_owner,p_session,p_aal);
+ SELECT project_files_ready AND workspace_ready INTO STRICT ready FROM ravdic_shared_route_private.control WHERE singleton FOR SHARE;
+ IF NOT ready OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
+ IF p_file IS NULL OR p_claim IS NULL THEN RETURN jsonb_build_object('state','invalid');END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(p_owner::text,318));
+ SELECT * INTO f FROM ravdic_shared_route_private.project_files WHERE user_id=p_owner AND id=p_file AND session_id=p_session FOR UPDATE;
+ IF NOT FOUND THEN RETURN jsonb_build_object('state','not_found');END IF;
+ IF f.state<>'prepared' THEN RETURN jsonb_build_object('state',f.state);END IF;
+ IF EXISTS(SELECT 1 FROM storage.objects WHERE bucket_id='chat-attachments' AND name=f.object_key) THEN RETURN jsonb_build_object('state','cleanup_pending');END IF;
+ UPDATE ravdic_shared_route_private.project_files SET state='claimed',claim_id=p_claim,updated_at=clock_timestamp() WHERE id=f.id;
+ RETURN jsonb_build_object('state','claimed','fileId',f.id,'claimId',p_claim,'objectKey',f.object_key,'name',f.name,'mime',f.mime,'bytes',f.bytes);
+END $f$;
+
+CREATE FUNCTION public.ai_shared_project_file_verify_v1(p_owner uuid,p_session uuid,p_aal text,p_file uuid,p_claim uuid,p_storage_id uuid,p_storage_version text,p_sha256 text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;ready boolean;BEGIN
+ PERFORM ravdic_shared_route_private.assert_service_claim_owner(p_owner,p_session,p_aal);
+ SELECT project_files_ready AND workspace_ready INTO STRICT ready FROM ravdic_shared_route_private.control WHERE singleton FOR SHARE;
+ IF NOT ready OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
+ IF p_file IS NULL OR p_claim IS NULL OR p_storage_id IS NULL OR p_storage_version IS NULL OR length(p_storage_version) NOT BETWEEN 1 AND 128 OR p_sha256 IS NULL OR p_sha256 !~ '^[0-9a-f]{64}
+ THEN RETURN jsonb_build_object('state','invalid');END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(p_owner::text,318));
+ SELECT * INTO f FROM ravdic_shared_route_private.project_files WHERE user_id=p_owner AND id=p_file AND session_id=p_session FOR UPDATE;
+ IF NOT FOUND THEN RETURN jsonb_build_object('state','not_found');END IF;
+ IF f.claim_id IS DISTINCT FROM p_claim THEN RETURN jsonb_build_object('state','claim_conflict');END IF;
+ IF f.state IN('verified','active') THEN
+  IF f.storage_id=p_storage_id AND f.storage_version=p_storage_version AND f.sha256=decode(p_sha256,'hex') THEN RETURN jsonb_build_object('state',f.state,'fileId',f.id);END IF;
+  RETURN jsonb_build_object('state','claim_conflict');
+ END IF;
+ IF f.state<>'claimed' THEN RETURN jsonb_build_object('state',f.state);END IF;
+ IF NOT EXISTS(SELECT 1 FROM storage.objects o WHERE o.id=p_storage_id AND o.bucket_id='chat-attachments' AND o.name=f.object_key AND o.version=p_storage_version AND o.metadata->>'size'=f.bytes::text AND o.metadata->>'mimetype'=f.mime) THEN RETURN jsonb_build_object('state','verification_pending');END IF;
+ UPDATE ravdic_shared_route_private.project_files SET state='verified',storage_id=p_storage_id,storage_version=p_storage_version,sha256=decode(p_sha256,'hex'),updated_at=clock_timestamp() WHERE id=f.id;
+ RETURN jsonb_build_object('state','verified','fileId',f.id);
+END $f$;
+
+CREATE TABLE ravdic_shared_route_private.project_file_receipt_scope(
+ user_id uuid NOT NULL, mutation_id uuid NOT NULL,file_id uuid NOT NULL,
+ PRIMARY KEY(user_id,mutation_id),
+ FOREIGN KEY(user_id,mutation_id) REFERENCES ravdic_shared_route_private.workspace_receipts(user_id,mutation_id) ON DELETE CASCADE
+);
+ALTER TABLE ravdic_shared_route_private.project_file_receipt_scope ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON ravdic_shared_route_private.project_file_receipt_scope FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION public.ai_shared_project_file_commit_v1(p_expected uuid,p_project uuid,p_file uuid,p_revision bigint,p_mutation uuid,p_confirmed boolean) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE u uuid;sid uuid;rev bigint;d bytea;f ravdic_shared_route_private.project_files%ROWTYPE;r ravdic_shared_route_private.workspace_receipts%ROWTYPE;BEGIN
+ u:=ravdic_shared_route_private.project_file_owner(p_expected);
+ IF p_confirmed IS DISTINCT FROM true THEN RETURN jsonb_build_object('state','consent_required');END IF;
+ IF p_project IS NULL OR p_file IS NULL OR p_revision IS NULL OR p_revision<0 OR p_mutation IS NULL THEN RETURN jsonb_build_object('state','invalid');END IF;
+ sid:=(auth.jwt()->>'session_id')::uuid;IF sid IS NULL THEN RAISE EXCEPTION 'session required' USING ERRCODE='42501';END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(u::text,318));
+ SELECT revision INTO STRICT rev FROM ravdic_shared_route_private.workspace_heads WHERE user_id=u FOR UPDATE;
+ SELECT * INTO f FROM ravdic_shared_route_private.project_files WHERE user_id=u AND id=p_file AND project_id=p_project AND session_id=sid FOR UPDATE;
+ IF NOT FOUND THEN RETURN jsonb_build_object('state','not_found');END IF;
+ d:=sha256(convert_to(jsonb_build_object('kind','project_file_commit_v1','file',p_file,'project',p_project,'revision',p_revision,'sha256',encode(f.sha256,'hex'))::text,'UTF8'));
+ SELECT * INTO r FROM ravdic_shared_route_private.workspace_receipts WHERE user_id=u AND mutation_id=p_mutation;
+ IF FOUND THEN
+  IF r.digest IS DISTINCT FROM d OR NOT EXISTS(SELECT 1 FROM ravdic_shared_route_private.project_file_receipt_scope WHERE user_id=u AND mutation_id=p_mutation AND file_id=p_file) THEN RETURN jsonb_build_object('state','request_conflict','revision',rev);END IF;
+  RETURN jsonb_build_object('state','replayed','fileId',p_file,'currentState',f.state,'appliedRevision',r.applied_revision,'revision',rev);
+ END IF;
+ IF f.state<>'verified' THEN RETURN jsonb_build_object('state',f.state,'revision',rev);END IF;
+ IF rev<>p_revision THEN RETURN jsonb_build_object('state','conflict','revision',rev);END IF;
+ IF rev>=9007199254740991 THEN RETURN jsonb_build_object('state','capacity');END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.ai_projects WHERE id=p_project AND user_id=u) OR NOT EXISTS(SELECT 1 FROM storage.objects o WHERE o.id=f.storage_id AND o.bucket_id='chat-attachments' AND o.name=f.object_key AND o.version=f.storage_version AND o.metadata->>'size'=f.bytes::text AND o.metadata->>'mimetype'=f.mime) THEN RETURN jsonb_build_object('state','verification_pending');END IF;
+ UPDATE ravdic_shared_route_private.project_files SET state='active',updated_at=clock_timestamp() WHERE id=f.id;
+ UPDATE ravdic_shared_route_private.workspace_heads SET revision=rev+1 WHERE user_id=u;
+ INSERT INTO ravdic_shared_route_private.workspace_receipts VALUES(u,p_mutation,d,rev+1);
+ INSERT INTO ravdic_shared_route_private.project_file_receipt_scope VALUES(u,p_mutation,p_file);
+ RETURN jsonb_build_object('state','saved','fileId',p_file,'mutationId',p_mutation,'appliedRevision',rev+1,'revision',rev+1);
+END $f$;
+CREATE FUNCTION public.ai_shared_project_files_read_v1(p_expected uuid,p_project uuid) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE u uuid;rev bigint;data jsonb;BEGIN
+ u:=ravdic_shared_route_private.project_file_owner(p_expected);
+ PERFORM pg_advisory_xact_lock(hashtextextended(u::text,318));
+ IF NOT EXISTS(SELECT 1 FROM public.ai_projects WHERE user_id=u AND id=p_project) THEN RETURN jsonb_build_object('state','not_found');END IF;
+ SELECT revision INTO STRICT rev FROM ravdic_shared_route_private.workspace_heads WHERE user_id=u;
+ SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'mime',mime,'bytes',bytes,'createdAt',created_at) ORDER BY created_at,id),'[]'::jsonb) INTO data FROM ravdic_shared_route_private.project_files WHERE user_id=u AND project_id=p_project AND state='active';
+ RETURN jsonb_build_object('state','ready','projectId',p_project,'revision',rev,'files',data);
+END $f$;
+REVOKE ALL ON FUNCTION public.ai_shared_project_file_claim_v1(uuid,uuid,text,uuid,uuid),public.ai_shared_project_file_verify_v1(uuid,uuid,text,uuid,uuid,uuid,text,text),public.ai_shared_project_file_commit_v1(uuid,uuid,uuid,bigint,uuid,boolean),public.ai_shared_project_files_read_v1(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+-- Intentionally no GRANT before worker, deletion, recovery and test completion.
+
 ROLLBACK;
