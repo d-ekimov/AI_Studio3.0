@@ -1,0 +1,43 @@
+name: Full synchronization release review package (no deploy)
+on:
+  push:
+    branches: ['work/221-sync-full-review-package-20261230']
+permissions:
+  contents: read
+jobs:
+  sql:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: ravdic_full_sync_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_full_sync_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: local_fixture_only
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          dir=docs/web-interop-preview
+          node "$dir/assemble-full-sync-review.mjs" > "$dir/sync-phase-h-original-review.sql"
+          sha256sum "$dir/sync-phase-h-original-review.sql"
+          test -z "$(git diff --name-only 2907cfb8b0122e545883a588061440f7b12a597d HEAD -- supabase/migrations/)"
+          psql -h 127.0.0.1 -U postgres -d ravdic_full_sync_fixture -v ON_ERROR_STOP=1 -f "$dir/sync-phase-h-base-fixture.sql"
+          psql -h 127.0.0.1 -U postgres -d ravdic_full_sync_fixture -At -c "SELECT md5(pg_get_functiondef('public.ai_mobile_workspace_read_v1(uuid,text)'::regprocedure)),md5(pg_get_functiondef('public.ai_mobile_workspace_write_v1(uuid,text,bigint,uuid,jsonb)'::regprocedure)),md5(pg_get_functiondef('public.research_claim(uuid)'::regprocedure)),md5(pg_get_functiondef('public.multi_041_create(uuid, uuid, uuid, uuid, jsonb)'::regprocedure)),md5(pg_get_functiondef('public.multi_041_delete(uuid, uuid[])'::regprocedure)),md5(pg_get_functiondef('public.multi_041_list(uuid, text, timestamp with time zone, uuid, uuid, boolean, integer)'::regprocedure)),md5(pg_get_functiondef('public.multi_041_restore(uuid, uuid, uuid, bigint, integer)'::regprocedure)),md5(pg_get_functiondef('public.multi_041_step(uuid, uuid, text, uuid, jsonb)'::regprocedure)),md5(pg_get_functiondef('public.research_answer_claim(uuid, uuid, text)'::regprocedure)),md5(pg_get_functiondef('public.research_create(uuid, uuid, text, uuid, text, text)'::regprocedure))" > /tmp/phase-h-hashes
+          node - <<'JS'
+          const fs=require('node:fs'),dir='docs/web-interop-preview/';let s=fs.readFileSync(dir+'sync-phase-h-original-review.sql','utf8');
+          const hashes=fs.readFileSync('/tmp/phase-h-hashes','utf8').trim().split('|');const actual=['268d0edf99f8ed49d33e03920acec580','47547e89c25a23583754323489080f30','d8cbf0e9976c7b1d9b0e91a3a9901e85','f749c2ebc2eaba4b1e42153c85627f55','95ba9b6efd701bb7544b80f1bdd6b07c','4ec49ec429c9901e333d5bec1b5bdd3d','f443f9d64546847b77bdd4721d0d8e8d','0252c6ae43d047e8b0b99afc341d831c','81cd5a18cef4ba92b69c9416f4c7d64c','ef607b90b77092ee2990e2bf4b458a40'];
+          if(hashes.length!==10)throw Error('fixture hash count');
+          for(let i=0;i<10;i++){if(!/^[a-f0-9]{32}$/.test(hashes[i])||s.split(actual[i]).length!==2)throw Error('fixture hash guard');s=s.replace(actual[i],hashes[i]);}
+          if(!s.endsWith('ROLLBACK;\n')||s.match(/^ *ROLLBACK;/gm).length!==1||s.match(/^ *COMMIT;/gm))throw Error('review guard');
+          fs.writeFileSync(dir+'sync-phase-h-rollback-fixture.sql',s);fs.writeFileSync(dir+'sync-phase-h-install-fixture.sql',s.replace(/ROLLBACK;\n$/,'COMMIT;\n'));
+          JS
+          psql -h 127.0.0.1 -U postgres -d ravdic_full_sync_fixture -v ON_ERROR_STOP=1 -f "$dir/sync-phase-h-rollback-fixture.sql"
+          psql -h 127.0.0.1 -U postgres -d ravdic_full_sync_fixture -v ON_ERROR_STOP=1 -f "$dir/sync-phase-h-review-test.sql"
+          psql -h 127.0.0.1 -U postgres -d ravdic_full_sync_fixture -v ON_ERROR_STOP=1 -f "$dir/full-sync-review-evidence-test.sql"
