@@ -1,0 +1,31 @@
+name: Native Multi scoped participant memory candidate
+on:
+  push:
+    branches: ['work/193-multi-participant-memory-20261230']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: ravdic_native_grounded_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_native_grounded_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node docs/web-interop-preview/native-multi-create-fixture-source.mjs
+      - run: node docs/web-interop-preview/native-multi-research-binding-fixture-source.mjs
+      - run: node docs/web-interop-preview/native-multi-grounded-fixture-source.mjs
+      - run: node docs/web-interop-preview/native-multi-research-history-fixture-source.mjs
+      - run: node docs/web-interop-preview/native-project-fixture-source.mjs
+      - run: |
+          node -e "const fs=require('node:fs');const p='docs/web-interop-preview/multi-participant-memory-draft.sql';const s=fs.readFileSync(p,'utf8');if(!s.endsWith('ROLLBACK;\\n')||s.match(/ROLLBACK;/g).length!==1)throw Error('draft guard');fs.writeFileSync('docs/web-interop-preview/multi-participant-memory-fixture.sql',s.replace(/ROLLBACK;\\n$/,'COMMIT;\\n'));"
+      - run: psql -h 127.0.0.1 -U postgres -d ravdic_native_grounded_fixture -v ON_ERROR_STOP=1 -f docs/web-interop-preview/multi-participant-memory-test.sql
+        env:
+          PGPASSWORD: local_fixture_only
