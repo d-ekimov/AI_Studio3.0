@@ -73,6 +73,9 @@ assert.equal(query("SELECT count(*) FROM storage.objects WHERE bucket_id='chat-a
 const copyBytes=await fetch(api.origin+"/storage/v1/object/authenticated/chat-attachments/"+target,{headers:headers(service,service)});assert.equal(copyBytes.ok,true);assert.deepEqual(new Uint8Array(await copyBytes.arrayBuffer()),raw);
 assert.equal((await copyHandler(copyRequest(a2))).status,200);
 assert.equal(query("SELECT count(*) FROM storage.objects WHERE bucket_id='chat-attachments'"),"2");
+const turnRequest=id(),turnMessage=id();const preparedTurn=await rpc("ai_shared_turn_prepare_files_v2",{p_expected:a2.id,p_chat:chat,p_request:turnRequest,p_message:turnMessage,p_revision:batchRes.revision,p_model:"chatgpt",p_text:"Fixture question",p_batch:batch},a2);
+assert.equal(preparedTurn.state,"prepared",JSON.stringify(preparedTurn));
+
 
 
 assert.equal((await list(b)).state,"not_found");
@@ -91,8 +94,11 @@ assert.equal((await list(a1)).files.length,0);assert.equal((await list(a1)).pend
 assert.equal((await rpc("ai_shared_project_file_prepare_v1",{...prepare,p_revision:4,p_request:id()},a1)).state,"gone");
 assert.equal((await apply(a2,4,{action:"project_delete",id:p,confirmed:true})).state,"saved");
 const surviving=await fetch(api.origin+"/storage/v1/object/authenticated/chat-attachments/"+target,{headers:headers(service,service)});assert.equal(surviving.ok,true);assert.deepEqual(new Uint8Array(await surviving.arrayBuffer()),raw);
-assert.equal((await copyHandler(copyRequest(a2))).status,200);
-const del=await rpc("ai_shared_delete_prepare_v2",{p_expected:a2.id,p_chat:chat,p_request:id(),p_revision:batchRes.revision,p_confirmed:true},a2);
+const turn=await rpc("ai_shared_turn_claim_v2",{p_owner:a2.id,p_session:a2.sid,p_aal:a2.aal,p_chat:chat,p_request:turnRequest},null,true);
+assert.equal(turn.state,"admitted",JSON.stringify(turn));assert.equal(turn.messages.flatMap(m=>m.attachments||[]).some(a=>a.path===target),true);
+const settled=await rpc("ai_shared_turn_settle_v2",{p_owner:a2.id,p_chat:chat,p_request:turnRequest,p_claim:turn.claim,p_outcome:"not_dispatched"},null,true);
+assert.equal(settled.state,"cancelled",JSON.stringify(settled));
+const del=await rpc("ai_shared_delete_prepare_v2",{p_expected:a2.id,p_chat:chat,p_request:id(),p_revision:settled.revision,p_confirmed:true},a2);
 assert.equal(del.state,"deleting",JSON.stringify(del));
 const loopFetch=(url,opt)=>{const u=new URL(url);assert.equal(u.origin,"https://fixture.invalid");return fetch(api.origin+u.pathname+u.search,opt);};
 const store=createDeleteStore({supabaseUrl:"https://fixture.invalid",serviceKey:service,fetcher:loopFetch});
