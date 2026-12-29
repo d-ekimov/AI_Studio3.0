@@ -1,0 +1,11 @@
+// Exact-anchor patch of the actual public-compatible research_create body; retains monthly/daily budget and reservation logic.
+export function patchNativeMultiResearchCreate(source){
+ const once=(s,o,n)=>{if(s.split(o).length!==2)throw Error("native_research_create_source_mismatch");return s.replace(o,()=>n);};
+ let s=once(source,"p_kind not in ('chat','multi')","(p_kind is null or p_kind not in ('chat','multi','native_multi'))");
+ s=once(s,"(p_kind='multi' and not exists(select 1 from public.multi_ai_chats where id=p_chat and user_id=p_user)) then raise exception 'Conversation not owned';end if;","(p_kind='multi' and not exists(select 1 from public.multi_ai_chats where id=p_chat and user_id=p_user)) or (p_kind='native_multi' and not ravdic_shared_route_private.native_multi_research_intent(p_user,p_chat,p_request,p_query,p_mode)) then raise exception 'Conversation not owned';end if;");
+ s=once(s,"j.query<>trim(p_query) or j.mode<>p_mode or coalesce(j.chat_id,j.multi_chat_id)<>p_chat","j.query is distinct from trim(p_query) or j.mode is distinct from p_mode or (case p_kind when 'chat' then j.chat_id when 'multi' then j.multi_chat_id when 'native_multi' then j.native_multi_round_id end) is distinct from p_chat");
+ s=once(s,"insert into public.research_jobs(user_id,chat_id,multi_chat_id,request_id,query,mode,budget)","insert into public.research_jobs(user_id,chat_id,multi_chat_id,native_multi_round_id,request_id,query,mode,budget)");
+ s=once(s,"case when p_kind='multi' then p_chat end,p_request,trim(p_query),p_mode,b) returning * into j;","case when p_kind='multi' then p_chat end,case when p_kind='native_multi' then p_chat end,p_request,trim(p_query),p_mode,b) returning * into j;");
+ s=once(s,"insert into public.research_calls(job_id,user_id,step_key,reserved,status,finished_at)values(j.id,p_user,'reservation',b,'succeeded',now());","if p_kind='native_multi' and not ravdic_shared_route_private.native_multi_research_bind_job(p_user,p_chat,p_request,j.id,p_query,p_mode) then raise exception 'Native research binding changed';end if;\n insert into public.research_calls(job_id,user_id,step_key,reserved,status,finished_at)values(j.id,p_user,'reservation',b,'succeeded',now());");
+ return s;
+}
