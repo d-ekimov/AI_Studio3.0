@@ -1,0 +1,14 @@
+[
+  {
+    "file": "gallery-sync-v2-draft.sql",
+    "blob": "7b75034ebcdf707cc7fd13e326711e0032f86345"
+  },
+  {
+    "file": "gallery-storage-proof-draft.sql",
+    "blob": "f1afa02d025b40dfbba5348fa9abb0a3734baddc"
+  },
+  {
+    "file": "gallery-worker-v2-draft.sql",
+    "blob": "1c439f51a96e8de997d1a7e3439693fd2599b188"
+  }
+]

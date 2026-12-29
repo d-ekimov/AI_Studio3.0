@@ -1,0 +1,42 @@
+name: Gallery rollback review and real disposable Auth/Storage
+on:
+  push:
+    branches: ['work/217-gallery-rollback-real-auth-review-20261230']
+permissions:
+  contents: read
+jobs:
+  auth-storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: |
+          set -euo pipefail
+          dir=docs/web-interop-preview
+          node "$dir/assemble-gallery-review.mjs" > "$dir/gallery-review-rollback-fixture.sql"
+          node -e "const fs=require('node:fs');const p='docs/web-interop-preview/gallery-review-rollback-fixture.sql';const s=fs.readFileSync(p,'utf8');if(!s.endsWith('ROLLBACK;\\n')||s.match(/^ *ROLLBACK;/gm).length!==1||s.match(/^ *COMMIT;/gm))throw Error('review guard');fs.writeFileSync('docs/web-interop-preview/gallery-review-install-fixture.sql',s.replace(/ROLLBACK;\\n$/,'COMMIT;\\n'));"
+      - name: Start official disposable local Supabase stack
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ravdic-local-gallery"
+          cd "$RUNNER_TEMP/ravdic-local-gallery"
+          npx --yes supabase@3.8.0 init > "$RUNNER_TEMP/ravdic-gallery-init.log" 2>&1
+          npx --yes supabase@3.8.0 start > "$RUNNER_TEMP/ravdic-gallery-start.log" 2>&1 || { echo "Disposable local stack startup failed"; tail -40 "$RUNNER_TEMP/ravdic-gallery-start.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]+|sb_(secret|publishable)_[A-Za-z0-9_-]+)/[LOCAL_KEY]/g'; exit 1; }
+          umask 077
+          npx --yes supabase@3.8.0 status -o env > "$RUNNER_TEMP/ravdic-gallery.env"
+      - name: Test actual Auth, PostgREST and Storage with synthetic source
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/ravdic-gallery.env"
+          set +a
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f docs/web-interop-preview/gallery-review-base-fixture.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f docs/web-interop-preview/gallery-review-rollback-fixture.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f docs/web-interop-preview/gallery-review-test.sql
+          node docs/web-interop-preview/real-gallery-sync-rehearsal.mjs
+      - name: Stop disposable stack
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/ravdic-local-gallery" || exit 0
+          npx --yes supabase@3.8.0 stop --no-backup >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/ravdic-gallery.env"
