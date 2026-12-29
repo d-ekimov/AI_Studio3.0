@@ -11,6 +11,7 @@ CREATE POLICY fixture_task_owner ON public.ai_tasks FOR ALL TO authenticated USI
 CREATE TABLE public.ai_mobile_workspace_records(user_id uuid NOT NULL REFERENCES auth.users(id),kind text NOT NULL,revision bigint NOT NULL,PRIMARY KEY(user_id,kind));
 INSERT INTO public.ai_projects(id,user_id,name,description) VALUES('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaad01','11111111-1111-4111-8111-111111111111','Multi project','PRIVATE_NATIVE_PROJECT'),('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbd01','22222222-2222-4222-8222-222222222222','Other project','FOREIGN_NATIVE_PROJECT');
 INSERT INTO public.ai_tasks(id,user_id,project_id,title,description) VALUES('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaad02','11111111-1111-4111-8111-111111111111','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaad01','Stable native task','private task');
+CREATE ROLE ravdic_shared_writer NOLOGIN NOINHERIT NOBYPASSRLS;
 \ir canonical-workspace-v2-candidate.sql
 \i /tmp/ravdic-canonical-project-helper.sql
 \ir native-canonical-project-v4-candidate.sql
