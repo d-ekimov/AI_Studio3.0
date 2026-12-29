@@ -1,0 +1,36 @@
+name: Real local ordinary project-file conversation copy
+on:
+  push:
+    branches: ['work/152-real-project-file-copy-20261229']
+permissions:
+  contents: read
+jobs:
+  auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node docs/web-interop-preview/canonical-workspace-v2-fixture-source.mjs && node docs/web-interop-preview/real-auth-workspace-fixture-source.mjs && node docs/web-interop-preview/project-file-fixture-source.mjs
+      - name: Start disposable official Supabase local stack
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ravdic-local-project-files"
+          cd "$RUNNER_TEMP/ravdic-local-project-files"
+          npx --yes supabase@3.8.0 init > "$RUNNER_TEMP/ravdic-local-init.log" 2>&1
+          npx --yes supabase@3.8.0 start > "$RUNNER_TEMP/ravdic-local-start.log" 2>&1 || { echo "Disposable local stack startup failed"; tail -40 "$RUNNER_TEMP/ravdic-local-start.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]+|sb_(secret|publishable)_[A-Za-z0-9_-]+)/[LOCAL_KEY]/g'; exit 1; }
+          umask 077
+          npx --yes supabase@3.8.0 status -o env > "$RUNNER_TEMP/ravdic-local.env"
+      - name: Install exact local candidate and use actual Auth/PostgREST
+        run: |
+          set -euo pipefail
+          set -a
+          source "$RUNNER_TEMP/ravdic-local.env"
+          set +a
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f docs/web-interop-preview/real-project-file-chat-copy-bootstrap.sql
+          node docs/web-interop-preview/real-project-file-chat-copy-rehearsal.mjs
+      - name: Stop disposable stack
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/ravdic-local-project-files" || exit 0
+          npx --yes supabase@3.8.0 stop --no-backup >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/ravdic-local.env"
