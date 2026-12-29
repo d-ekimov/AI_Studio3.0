@@ -1,0 +1,13 @@
+name: Native Multi scoped runtime candidate
+on:
+  push:
+    branches: ['work/194-multi-memory-runtime-20261230']
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: npm ci
+      - run: node --test multi-scoped-memory.test.mjs tests/genapi-multi-plan.test.mjs tests/genapi-multi-041.test.mjs && npm test

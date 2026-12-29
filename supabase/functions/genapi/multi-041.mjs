@@ -66,7 +66,7 @@ export function createOwnerRuntime041(client,env) {
   fail:(id,u,attempt,unknown,details)=>transition(id,u,unknown?"unknown":"failed",details,attempt)
  };
  return {
-  controlsVersion:1,version:async()=>await rpc('multi_041_version',{})===1,store,memoryStore:createMemoryStore(client),authorize:async({round})=>allowed(env,round.userId),
+  controlsVersion:1,version:async()=>await rpc('multi_041_version',{})===1,store,memoryStore:createMemoryStore(client,{scopedEnabled:env("GENAPI_MULTI_SCOPED_MEMORY_V3")==="true"}),authorize:async({round})=>allowed(env,round.userId),
   async createRound({userId,chatId,branchId,roundId,plan}){
    guard(userId);
    await rpc("multi_041_create",{p_user:userId,p_chat:chatId,p_branch:branchId,p_round:roundId,p_plan:plan});
@@ -277,7 +277,7 @@ export async function callMultiProvider({fetcher,apiKey,modelId,slug,family,mess
  catch{if(response.ok)return unknown("invalid_provider_response",{httpStatus:response.status,providerRef:safeRef(response.headers?.get?.("x-request-id"))});}
  return classifyReply(response,data,{modelId,slug,family});
 }
-export async function advanceRound041({store,roundId,userId,expectedIndex,reply,authorize,memoryStore,legacyClient=false,researchHistoryVersion=0,projectHistoryVersion=0,prepareRich,researchReady,runGrounded}){
+export async function advanceRound041({store,roundId,userId,expectedIndex,reply,authorize,memoryStore,memorySession=null,legacyClient=false,researchHistoryVersion=0,projectHistoryVersion=0,prepareRich,researchReady,runGrounded}){
  let round=await store.load(roundId,userId);
  if(!round)throw new MultiControlError("round_not_found",404);
  if(legacyClient)assertLegacyRound(round);
@@ -304,7 +304,7 @@ export async function advanceRound041({store,roundId,userId,expectedIndex,reply,
    const scope={userId,chatId:round.chatId,branchId:round.branchId,participantId:p.modelId};
    const independent=round.plan.discussionMode==="independent";
    const query=independent?round.plan.prompt:[round.plan.prompt,...round.replies.map(r=>r.text)].join("\n");
-   const records=await memoryStore.loadAuthorized({...scope,query});
+   const records=await memoryStore.loadAuthorized({...scope,query,...(memorySession?{roundId:round.id,attemptId:attempt,session:memorySession.session,aal:memorySession.aal}:{})});
    const priorIds=new Set((round.previous??[]).map(x=>x.id).filter(Boolean));
    const eligible=records.filter(r=>{
     if(r.visibility==="private")return r.participantId===p.modelId;

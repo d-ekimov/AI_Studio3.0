@@ -10,7 +10,7 @@ export function selectMemory({chatId,branchId,participantId,query,records,maxCha
  for(const {r} of ranked){
   if(seen.has(r.id))continue;
   const item={id:r.id,text:r.text,sourceMessageIds:r.sourceMessageIds??[]};
-  const cost=JSON.stringify(item).length+1;
+  const cost=new TextEncoder().encode(JSON.stringify(item)).length+1;
   if(used+cost>maxChars)continue;
   selected.push(item);seen.add(r.id);used+=cost;
  }
