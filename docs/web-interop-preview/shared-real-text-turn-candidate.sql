@@ -29,13 +29,13 @@ END $f$;
 
 CREATE TABLE ravdic_shared_route_private.turns (
  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE, request_id uuid NOT NULL, chat_id uuid NOT NULL,
- user_message_id uuid NOT NULL, assistant_message_id uuid NOT NULL, model text NOT NULL,
+ user_message_id uuid NOT NULL, assistant_message_id uuid NOT NULL, model text NOT NULL,response_length text NOT NULL CHECK(response_length IN('short','medium','long')),
  base_revision bigint NOT NULL, prepared_revision bigint NOT NULL, prompt_digest bytea NOT NULL, context_digest bytea NOT NULL,
- state text NOT NULL CHECK(state IN ('prepared','claimed','unknown','reconcile','settled')),
+ state text NOT NULL CHECK(state IN ('prepared','claimed','unknown','reconcile','settled','cancelled')),
  claim_id uuid, response_digest bytea, pending_response text, settled_revision bigint,
  PRIMARY KEY(user_id,request_id)
 );
-CREATE UNIQUE INDEX shared_turn_one_active ON ravdic_shared_route_private.turns(user_id,chat_id) WHERE state<>'settled';
+CREATE UNIQUE INDEX shared_turn_one_active ON ravdic_shared_route_private.turns(user_id,chat_id) WHERE state NOT IN('settled','cancelled');
 ALTER TABLE ravdic_shared_route_private.turns ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON ravdic_shared_route_private.turns FROM PUBLIC,anon,authenticated,service_role,ravdic_shared_writer,ravdic_shared_settler;
 GRANT USAGE ON SCHEMA public,ravdic_shared_route_private TO ravdic_shared_settler;
@@ -101,29 +101,29 @@ END $f$;
 CREATE FUNCTION ravdic_shared_route_private.guard_pending_title() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $f$
 BEGIN
- IF current_user='ravdic_shared_writer' AND NEW.title IS DISTINCT FROM OLD.title AND EXISTS(SELECT 1 FROM ravdic_shared_route_private.turns WHERE user_id=OLD.user_id AND chat_id=OLD.id AND state<>'settled') THEN RAISE EXCEPTION 'Shared turn pending' USING ERRCODE='40001';END IF;
+ IF current_user='ravdic_shared_writer' AND NEW.title IS DISTINCT FROM OLD.title AND EXISTS(SELECT 1 FROM ravdic_shared_route_private.turns WHERE user_id=OLD.user_id AND chat_id=OLD.id AND state NOT IN('settled','cancelled')) THEN RAISE EXCEPTION 'Shared turn pending' USING ERRCODE='40001';END IF;
  RETURN NEW;
 END $f$;
 CREATE TRIGGER ravdic_shared_pending_title BEFORE UPDATE OF title ON public.ai_chats FOR EACH ROW EXECUTE FUNCTION ravdic_shared_route_private.guard_pending_title();
 REVOKE ALL ON FUNCTION ravdic_shared_route_private.assert_prepare_owner(uuid),ravdic_shared_route_private.assert_service_claim_owner(uuid,uuid,text),ravdic_shared_route_private.context_window(uuid,uuid,uuid),ravdic_shared_route_private.guard_pending_title() FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION ravdic_shared_route_private.assert_prepare_owner(uuid),ravdic_shared_route_private.context_window(uuid,uuid,uuid),ravdic_shared_route_private.guard_pending_title() TO ravdic_shared_writer;
 GRANT EXECUTE ON FUNCTION ravdic_shared_route_private.assert_service_claim_owner(uuid,uuid,text),ravdic_shared_route_private.context_window(uuid,uuid,uuid) TO ravdic_shared_settler;
-CREATE FUNCTION public.ai_shared_turn_prepare_v2(p_expected uuid,p_chat uuid,p_request uuid,p_message uuid,p_revision bigint,p_model text,p_text text) RETURNS jsonb
+CREATE FUNCTION public.ai_shared_turn_prepare_v2(p_expected uuid,p_chat uuid,p_request uuid,p_message uuid,p_revision bigint,p_model text,p_text text,p_response_length text DEFAULT 'long') RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE u uuid; h ravdic_shared_route_private.heads%ROWTYPE;t ravdic_shared_route_private.turns%ROWTYPE;ctx jsonb;fp bytea;ts timestamptz;nr bigint;
 BEGIN
  u:=ravdic_shared_route_private.assert_prepare_owner(p_expected);
- IF p_chat IS NULL OR p_request IS NULL OR p_message IS NULL OR p_revision IS NULL OR p_revision<1 OR p_model IS NULL OR length(btrim(p_model)) NOT BETWEEN 1 AND 120 OR length(p_model)>120 OR p_text IS NULL OR octet_length(p_text) NOT BETWEEN 1 AND 12000 OR length(btrim(p_text))=0 THEN RETURN jsonb_build_object('state','invalid');END IF;
+ IF p_chat IS NULL OR p_request IS NULL OR p_message IS NULL OR p_revision IS NULL OR p_revision<1 OR p_model IS NULL OR length(btrim(p_model)) NOT BETWEEN 1 AND 120 OR length(p_model)>120 OR p_response_length IS NULL OR p_response_length NOT IN('short','medium','long') OR p_text IS NULL OR octet_length(p_text) NOT BETWEEN 1 AND 12000 OR length(btrim(p_text))=0 THEN RETURN jsonb_build_object('state','invalid');END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(u::text,117));
  fp:=sha256(convert_to(p_text,'UTF8'));h:=ravdic_shared_route_private.ensure_head(u,p_chat);
  IF h.chat_id IS NULL THEN RETURN jsonb_build_object('state','not_found');END IF;
  IF h.state<>'active' THEN RETURN jsonb_build_object('state',h.state,'revision',h.revision);END IF;
  SELECT * INTO t FROM ravdic_shared_route_private.turns WHERE user_id=u AND request_id=p_request;
  IF FOUND THEN
-  IF t.chat_id=p_chat AND t.user_message_id=p_message AND t.base_revision=p_revision AND t.model=p_model AND t.prompt_digest=fp THEN RETURN jsonb_build_object('state',t.state,'revision',coalesce(t.settled_revision,t.prepared_revision),'request',p_request);END IF;
+  IF t.chat_id=p_chat AND t.user_message_id=p_message AND t.base_revision=p_revision AND t.model=p_model AND t.response_length=p_response_length AND t.prompt_digest=fp THEN RETURN jsonb_build_object('state',t.state,'revision',coalesce(t.settled_revision,t.prepared_revision),'request',p_request);END IF;
   RETURN jsonb_build_object('state','request_conflict');
  END IF;
- IF EXISTS(SELECT 1 FROM ravdic_shared_route_private.turns WHERE user_id=u AND chat_id=p_chat AND state<>'settled') THEN RETURN jsonb_build_object('state','turn_pending','revision',h.revision);END IF;
+ IF EXISTS(SELECT 1 FROM ravdic_shared_route_private.turns WHERE user_id=u AND chat_id=p_chat AND state NOT IN('settled','cancelled')) THEN RETURN jsonb_build_object('state','turn_pending','revision',h.revision);END IF;
  IF h.revision<>p_revision THEN RETURN jsonb_build_object('state','conflict','revision',h.revision);END IF;
  SELECT greatest(clock_timestamp(),coalesce(max(created_at)+interval '1 microsecond',clock_timestamp())) INTO ts FROM public.ai_messages WHERE chat_id=p_chat;
  nr:=h.revision+1;
@@ -133,8 +133,8 @@ BEGIN
   IF ctx->>'state'<>'ready' THEN RAISE EXCEPTION 'Unsupported context' USING ERRCODE='P0002';END IF;
   UPDATE public.ai_chats SET model=p_model,updated_at=ts WHERE id=p_chat AND user_id=u;
   UPDATE ravdic_shared_route_private.heads SET revision=nr,updated_at=ts WHERE user_id=u AND chat_id=p_chat;
-  INSERT INTO ravdic_shared_route_private.turns(user_id,request_id,chat_id,user_message_id,assistant_message_id,model,base_revision,prepared_revision,prompt_digest,context_digest,state)
-  VALUES(u,p_request,p_chat,p_message,gen_random_uuid(),p_model,p_revision,nr,fp,sha256(convert_to((ctx->'messages')::text,'UTF8')),'prepared');
+  INSERT INTO ravdic_shared_route_private.turns(user_id,request_id,chat_id,user_message_id,assistant_message_id,model,response_length,base_revision,prepared_revision,prompt_digest,context_digest,state)
+  VALUES(u,p_request,p_chat,p_message,gen_random_uuid(),p_model,p_response_length,p_revision,nr,fp,sha256(convert_to((ctx->'messages')::text,'UTF8')),'prepared');
  EXCEPTION WHEN no_data_found THEN RETURN jsonb_build_object('state','unsupported_context');WHEN unique_violation THEN RETURN jsonb_build_object('state','conflict');END;
  RETURN jsonb_build_object('state','prepared','revision',nr,'request',p_request);
 END $f$;
@@ -153,17 +153,26 @@ BEGIN
  IF h.state IS DISTINCT FROM 'active' OR h.revision IS DISTINCT FROM t.prepared_revision OR ctx->>'state' IS DISTINCT FROM 'ready' OR sha256(convert_to((ctx->'messages')::text,'UTF8')) IS DISTINCT FROM t.context_digest THEN RETURN jsonb_build_object('state','context_conflict');END IF;
  claim:=gen_random_uuid();
  UPDATE ravdic_shared_route_private.turns SET state='claimed',claim_id=claim WHERE user_id=p_owner AND request_id=p_request;
- RETURN jsonb_build_object('state','admitted','claim',claim,'model',t.model,'messages',ctx->'messages');
+ RETURN jsonb_build_object('state','admitted','claim',claim,'model',t.model,'responseLength',t.response_length,'messages',ctx->'messages');
 END $f$;
 CREATE FUNCTION public.ai_shared_turn_settle_v2(p_owner uuid,p_chat uuid,p_request uuid,p_claim uuid,p_outcome text,p_response text DEFAULT NULL) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE t ravdic_shared_route_private.turns%ROWTYPE;h ravdic_shared_route_private.heads%ROWTYPE;fp bytea;nr bigint;ts timestamptz;
 BEGIN
- IF p_owner IS NULL OR p_claim IS NULL OR p_outcome IS NULL OR p_outcome NOT IN('unknown','answered') OR (p_outcome='unknown' AND p_response IS NOT NULL) OR (p_outcome='answered' AND (p_response IS NULL OR length(btrim(p_response))=0 OR length(p_response)>100000 OR octet_length(p_response)>400000)) THEN RETURN jsonb_build_object('state','invalid');END IF;
+ IF p_owner IS NULL OR p_claim IS NULL OR p_outcome IS NULL OR p_outcome NOT IN('unknown','answered','not_dispatched') OR (p_outcome IN('unknown','not_dispatched') AND p_response IS NOT NULL) OR (p_outcome='answered' AND (p_response IS NULL OR length(btrim(p_response))=0 OR length(p_response)>100000 OR octet_length(p_response)>400000)) THEN RETURN jsonb_build_object('state','invalid');END IF;
  PERFORM set_config('ravdic.shared_service_owner',p_owner::text,true);
  PERFORM pg_advisory_xact_lock(hashtextextended(p_owner::text,117));
  SELECT * INTO t FROM ravdic_shared_route_private.turns WHERE user_id=p_owner AND chat_id=p_chat AND request_id=p_request AND claim_id=p_claim FOR UPDATE;
  IF NOT FOUND THEN RETURN jsonb_build_object('state','not_found');END IF;
+ IF p_outcome='not_dispatched' THEN
+  IF t.state='cancelled' THEN RETURN jsonb_build_object('state','cancelled','revision',t.settled_revision);END IF;
+  IF t.state<>'claimed' THEN RETURN jsonb_build_object('state',t.state);END IF;
+  SELECT * INTO h FROM ravdic_shared_route_private.heads WHERE user_id=p_owner AND chat_id=p_chat FOR UPDATE;
+  IF h.state IS DISTINCT FROM 'active' OR h.revision IS DISTINCT FROM t.prepared_revision THEN UPDATE ravdic_shared_route_private.turns SET state='reconcile' WHERE user_id=p_owner AND request_id=p_request;RETURN jsonb_build_object('state','reconcile');END IF;
+  nr:=h.revision+1;UPDATE ravdic_shared_route_private.heads SET revision=nr,updated_at=clock_timestamp() WHERE user_id=p_owner AND chat_id=p_chat;
+  UPDATE ravdic_shared_route_private.turns SET state='cancelled',settled_revision=nr WHERE user_id=p_owner AND request_id=p_request;
+  RETURN jsonb_build_object('state','cancelled','revision',nr);
+ END IF;
  IF p_outcome='unknown' THEN
   IF t.state='claimed' THEN UPDATE ravdic_shared_route_private.turns SET state='unknown' WHERE user_id=p_owner AND request_id=p_request;RETURN jsonb_build_object('state','unknown');END IF;
   RETURN jsonb_build_object('state',t.state);
@@ -192,12 +201,45 @@ BEGIN
  END;
  RETURN jsonb_build_object('state','settled','revision',nr);
 END $f$;
-REVOKE ALL ON FUNCTION public.ai_shared_turn_prepare_v2(uuid,uuid,uuid,uuid,bigint,text,text),public.ai_shared_turn_claim_v2(uuid,uuid,text,uuid,uuid),public.ai_shared_turn_settle_v2(uuid,uuid,uuid,uuid,text,text) FROM PUBLIC,anon,authenticated,service_role;
+REVOKE ALL ON FUNCTION public.ai_shared_turn_prepare_v2(uuid,uuid,uuid,uuid,bigint,text,text,text),public.ai_shared_turn_claim_v2(uuid,uuid,text,uuid,uuid),public.ai_shared_turn_settle_v2(uuid,uuid,uuid,uuid,text,text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT CREATE ON SCHEMA public TO ravdic_shared_writer,ravdic_shared_settler;
-ALTER FUNCTION public.ai_shared_turn_prepare_v2(uuid,uuid,uuid,uuid,bigint,text,text) OWNER TO ravdic_shared_writer;
+ALTER FUNCTION public.ai_shared_turn_prepare_v2(uuid,uuid,uuid,uuid,bigint,text,text,text) OWNER TO ravdic_shared_writer;
 ALTER FUNCTION public.ai_shared_turn_claim_v2(uuid,uuid,text,uuid,uuid) OWNER TO ravdic_shared_settler;
 ALTER FUNCTION public.ai_shared_turn_settle_v2(uuid,uuid,uuid,uuid,text,text) OWNER TO ravdic_shared_settler;
 REVOKE CREATE ON SCHEMA public FROM ravdic_shared_writer,ravdic_shared_settler;
-GRANT EXECUTE ON FUNCTION public.ai_shared_turn_prepare_v2(uuid,uuid,uuid,uuid,bigint,text,text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.ai_shared_turn_prepare_v2(uuid,uuid,uuid,uuid,bigint,text,text,text) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.ai_shared_turn_claim_v2(uuid,uuid,text,uuid,uuid),public.ai_shared_turn_settle_v2(uuid,uuid,uuid,uuid,text,text) TO service_role;
+CREATE FUNCTION public.ai_shared_turn_status_v2(p_expected uuid,p_chat uuid,p_request uuid) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE u uuid;t ravdic_shared_route_private.turns%ROWTYPE;
+BEGIN u:=ravdic_shared_route_private.assert_prepare_owner(p_expected);
+ SELECT * INTO t FROM ravdic_shared_route_private.turns WHERE user_id=u AND chat_id=p_chat AND request_id=p_request;
+ IF NOT FOUND THEN RETURN jsonb_build_object('state','not_found');END IF;
+ RETURN jsonb_build_object('state',t.state,'revision',coalesce(t.settled_revision,t.prepared_revision),'model',t.model,'responseLength',t.response_length);
+END $f$;
+CREATE FUNCTION public.ai_shared_turn_cancel_v2(p_expected uuid,p_chat uuid,p_request uuid,p_revision bigint,p_confirmed boolean) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
+DECLARE u uuid;t ravdic_shared_route_private.turns%ROWTYPE;h ravdic_shared_route_private.heads%ROWTYPE;nr bigint;
+BEGIN
+ u:=ravdic_shared_route_private.assert_prepare_owner(p_expected);
+ IF p_confirmed IS DISTINCT FROM true THEN RETURN jsonb_build_object('state','consent_required');END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended(u::text,117));
+ SELECT * INTO t FROM ravdic_shared_route_private.turns WHERE user_id=u AND chat_id=p_chat AND request_id=p_request FOR UPDATE;
+ IF NOT FOUND THEN RETURN jsonb_build_object('state','not_found');END IF;
+ IF t.state<>'prepared' THEN RETURN jsonb_build_object('state',t.state,'revision',coalesce(t.settled_revision,t.prepared_revision));END IF;
+ SELECT * INTO h FROM ravdic_shared_route_private.heads WHERE user_id=u AND chat_id=p_chat FOR UPDATE;
+ IF p_revision IS DISTINCT FROM t.prepared_revision OR h.revision IS DISTINCT FROM t.prepared_revision OR h.state IS DISTINCT FROM 'active' THEN RETURN jsonb_build_object('state','conflict','revision',h.revision);END IF;
+ nr:=h.revision+1;
+ -- Cancellation never deletes the user's saved prompt and never retries a provider.
+ UPDATE ravdic_shared_route_private.heads SET revision=nr,updated_at=clock_timestamp() WHERE user_id=u AND chat_id=p_chat;
+ UPDATE ravdic_shared_route_private.turns SET state='cancelled',settled_revision=nr WHERE user_id=u AND request_id=p_request;
+ RETURN jsonb_build_object('state','cancelled','revision',nr);
+END $f$;
+REVOKE ALL ON FUNCTION public.ai_shared_turn_status_v2(uuid,uuid,uuid),public.ai_shared_turn_cancel_v2(uuid,uuid,uuid,bigint,boolean) FROM PUBLIC,anon,authenticated,service_role;
+GRANT CREATE ON SCHEMA public TO ravdic_shared_writer;
+GRANT UPDATE ON ravdic_shared_route_private.turns TO ravdic_shared_writer;
+ALTER FUNCTION public.ai_shared_turn_status_v2(uuid,uuid,uuid) OWNER TO ravdic_shared_writer;
+ALTER FUNCTION public.ai_shared_turn_cancel_v2(uuid,uuid,uuid,bigint,boolean) OWNER TO ravdic_shared_writer;
+REVOKE CREATE ON SCHEMA public FROM ravdic_shared_writer;
+GRANT EXECUTE ON FUNCTION public.ai_shared_turn_status_v2(uuid,uuid,uuid),public.ai_shared_turn_cancel_v2(uuid,uuid,uuid,bigint,boolean) TO authenticated;
 COMMIT;
