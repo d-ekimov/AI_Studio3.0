@@ -12,6 +12,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 0
       - run: npm ci
       - run: node --check app.js && node --check owner-web-pilot.mjs && node --check owner-preview-bootstrap.mjs
       - run: node --test docs/web-interop-preview/legacy-envelope-reader-v2.test.mjs docs/web-interop-preview/legacy-envelope-ui-v2.test.mjs docs/web-interop-preview/owner-legacy-history-integration.test.mjs gallery-sync-web.test.mjs tavily-usage-evidence.test.mjs integrated-gateway-assembly.test.mjs
