@@ -1,0 +1,14 @@
+name: Release dependency review inventory (read-only)
+on:
+  push:
+    branches: ['work/211-release-dependency-review-20261230']
+permissions:
+  contents: read
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node docs/web-interop-preview/release-dependency-inventory.mjs
