@@ -1,0 +1,10 @@
+import {readFile,writeFile} from "node:fs/promises";
+import {patchNativeMultiResearchCreate} from "./shared-native-multi-research-create-patch.mjs";
+import {patchNativeResearchGenericAnswerDeny} from "./shared-native-multi-research-binding-gateway-patch.mjs";
+const s=await readFile(new URL("../../supabase/migrations/202611100002_research.sql",import.meta.url),"utf8");
+const first=s.indexOf("create function public.research_create("),claim=s.indexOf("create function public.research_claim(",first),answer=s.indexOf("create function public.research_answer_claim(",claim),end=s.indexOf("revoke all on function public.research_answer_claim",answer);
+if([first,claim,answer,end].some(i=>i<0))throw Error("actual public research routines missing");
+const raw=s.slice(claim,answer);
+const worker=raw.replace("and (lease_until is null or lease_until<now()) order by created_at","and (lease_until is null or lease_until<now()) and ravdic_shared_route_private.research_schedulable(id,user_id,chat_id) order by created_at");
+if(worker===raw)throw Error("worker scope anchor missing");
+await writeFile("/tmp/ravdic-native-research-rpcs.sql",patchNativeMultiResearchCreate(s.slice(first,claim))+worker+patchNativeResearchGenericAnswerDeny(s.slice(answer,end)),"utf8");

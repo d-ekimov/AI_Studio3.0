@@ -25,7 +25,7 @@ export const roundMap=r=>r?{
 // Never invent a reply or allow that client to advance a round after a skip.
 export function assertLegacyRound(round) {
  const replies=round?.replies,participants=round?.plan?.participants;
- if(round?.plan?.attachments!==undefined||round?.previous?.some?.(x=>Array.isArray(x.attachments)&&x.attachments.length)||!Array.isArray(replies)||!Array.isArray(participants)||!["ready","claimed","completed","stopped","settlement_unknown"].includes(round.status)||
+ if(round?.plan?.researchMode!==undefined||round?.plan?.attachments!==undefined||round?.previous?.some?.(x=>Array.isArray(x.attachments)&&x.attachments.length)||!Array.isArray(replies)||!Array.isArray(participants)||!["ready","claimed","completed","stopped","settlement_unknown"].includes(round.status)||
    round.currentIndex!==replies.length||replies.length>participants.length||
    replies.some((r,i)=>!r||r.modelId!==participants[i]?.modelId||typeof r.text!=="string"||(r.index!==undefined&&r.index!==i))||
    round.steps?.some(step=>step.status==="skipped"))throw new MultiControlError("client_upgrade_required",409);
@@ -36,7 +36,7 @@ export function publicRoundForClient(round,legacy) {
 }
 export function publicRound(r){
  const step=r.steps?.[r.currentIndex],failed=r.status==="stopped"&&step?.status==="failed";
- return {id:r.id,chatId:r.chatId,branchId:r.branchId,participants:r.plan.participants,prompt:r.plan.prompt,...(Array.isArray(r.plan.attachments)?{attachments:r.plan.attachments}:{}),
+ return {id:r.id,chatId:r.chatId,branchId:r.branchId,participants:r.plan.participants,prompt:r.plan.prompt,...(Array.isArray(r.plan.attachments)?{attachments:r.plan.attachments}:{}),...(r.plan.researchMode?{researchMode:r.plan.researchMode}:{}),...(r.researchId?{researchId:r.researchId,researchStatus:r.researchStatus}:{}),
  createdAt:r.createdAt,updatedAt:r.updatedAt,status:r.status,replies:r.replies,reason:r.reason??null,
  steps:r.steps,currentIndex:r.currentIndex,stopRequested:r.stopRequested,
  canResume:r.status==="stopped"&&r.reason==="owner_stopped",
@@ -66,6 +66,16 @@ export function createOwnerRuntime041(client,env) {
    const round=await store.load(roundId,userId);
    if(!round||round.chatId!==chatId||round.branchId!==branchId)throw new MultiControlError("round_scope_mismatch",404);
    return round;
+  },
+  async createRoundResearch({userId,session,aal,chatId,branchId,roundId,batch=null,plan,query,mode,confirmed}){
+   guard(userId);if(confirmed!==true||plan?.attachments!==undefined||plan?.researchMode!==undefined)throw new MultiControlError("invalid_round");
+   const result=await rpc("multi_041_create_research_v2",{p_owner:userId,p_session:session,p_aal:aal,p_chat:chatId,p_branch:branchId,p_round:roundId,p_batch:batch,p_plan:plan,p_query:query,p_mode:mode,p_confirmed:true});
+   const round=await store.load(roundId,userId);
+   if(result?.roundId!==roundId||typeof result.researchId!=="string"||!round||round.userId!==userId||round.chatId!==chatId||round.branchId!==branchId||round.plan.researchMode!==mode)throw new MultiControlError("round_scope_mismatch",404);
+   return {...round,researchId:result.researchId,researchStatus:result.researchStatus};
+  },
+  async researchStatus({userId,session,aal,roundId}){
+   guard(userId);return await rpc("multi_041_research_status_v2",{p_owner:userId,p_session:session,p_aal:aal,p_round:roundId});
   },
   async richCapabilities({userId,session,aal}){
    guard(userId);const r=await rpc("multi_041_rich_capabilities_v2",{p_owner:userId,p_session:session,p_aal:aal});
@@ -213,6 +223,8 @@ export async function advanceRound041({store,roundId,userId,expectedIndex,reply,
  let round=await store.load(roundId,userId);
  if(!round)throw new MultiControlError("round_not_found",404);
  if(legacyClient)assertLegacyRound(round);
+ // No generic paid dispatch for a research-bound round; the grounded receipt path is separate.
+ if(round.plan?.researchMode!==undefined)throw new MultiControlError("research_answer_unavailable",409);
  if(round.status!=="ready"||Number.isInteger(expectedIndex)&&round.currentIndex!==expectedIndex)return round;
  const i=round.currentIndex,p=round.plan.participants[i];
  if(!p)throw new MultiControlError("invalid_round");
