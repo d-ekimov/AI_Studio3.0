@@ -299,8 +299,7 @@ content.textContent=m.content ?? m.text ?? "";
   async function sendSharedMessage(text,requestedFiles){
     if(!sharedSync){toast('Общая история недоступна.');return;}
     const mode=chatResearch.mode();
-    if(requestedFiles&&mode!=='off'){toast('В общей истории пока отправляй файлы и исследование отдельными запросами.');return;}
-    if(mode!=='off'&&!confirm('Запустить интернет-исследование? Поиск и ответ могут быть оплачены.'))return;
+    if(mode!=='off'&&!confirm('Запустить интернет-исследование? Поиск и ответ могут быть оплачены. В поиск отправляется текст запроса, содержимое вложений получает модель при подготовке ответа.'))return;
     const input=$('#messageInput'),button=$('#chatForm button[type="submit"]'),selected=$('#modelSelect').value;
     chatSending=true;button.disabled=true;input.disabled=true;chatFiles.lock(true);chatResearch.lock(true);
     let uncertainAnswer=null,id=null;
@@ -313,8 +312,16 @@ content.textContent=m.content ?? m.text ?? "";
       const pending=await sharedSync.pendingTurn(id);if(pending.state!=='not_found'){toast('Сначала продолжи или проверь прежний запрос.');await applySharedDetail(id);return;}
       const batch=await sharedSync.uploadForChat(id);let r;
       if(mode!=='off'){
-        if(batch.state!=='not_found'){toast('Сначала завершите или отмените прежнюю загрузку.');await applySharedDetail(id);return;}
-        const started=await sharedSync.prepareResearch(id,c.revision,selected,text,mode,true);
+        let started;
+        if(files.length||batch.state==='ready'){
+          const useExisting=batch.state==='ready'&&confirm('Использовать загруженные ранее файлы для исследования: '+(batch.items||[]).map(i=>i.name).join(', ')+'?');
+          if(batch.state==='ready'&&!useExisting){await applySharedDetail(id);return;}
+          started=await sharedSync.sendFiles(id,c.revision,selected,text,files,{useExisting,researchMode:mode,confirmed:true});
+          if(started.preparedConfirmed)chatFiles.clear();
+        }else{
+          if(batch.state!=='not_found'){toast('Сначала завершите или отмените прежнюю загрузку.');await applySharedDetail(id);return;}
+          started=await sharedSync.prepareResearch(id,c.revision,selected,text,mode,true);
+        }
         if(started.preparedConfirmed)input.value='';
         if(started.researchId)r=await completeSharedResearch(id,started.request,started.researchId);else r=started;
       }else if(files.length||batch.state==='ready'){

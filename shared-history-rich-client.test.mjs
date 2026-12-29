@@ -15,3 +15,40 @@ test("canonical upload uses exact server ticket and raw bytes; provider takes on
 test("ready existing batch requires explicit reuse; cancellation uses exact cleanup ticket",async()=>{const f=fixture((url)=>url.endsWith("upload_for_chat_v2")?{state:"ready",batch,revision:2,items:[{...descriptor,state:"received"}]}:url.endsWith("upload_cancel_prepare_v2")?{state:"cancelling",batch,revision:2}:{state:"cancelled",revision:3});const c=await createSharedHistoryClient(f.args,f.options);assert.equal((await c.sendFiles(id,2,"chatgpt","prompt",[])).state,"upload_pending");assert.equal(f.calls.length,1);assert.equal((await c.cancelUpload(batch,false)).state,"consent_required");assert.equal((await c.cancelUpload(batch,true)).state,"cancelled");assert.deepEqual(f.calls.at(-1).body,{action:"shared-upload-cleanup",batch});});
 test("research explicit prepare, exact start/readiness, only IDs forwarded to answer route",async()=>{const f=fixture((url,body)=>url.endsWith("research_prepare_v2")?{state:"research_pending",revision:2}:url.endsWith("/research")?body.action==="shared-start"?{state:"queued",researchId:job}:{state:"research_answer_pending",researchId:job,revision:3}:{state:"settled",revision:4});const c=await createSharedHistoryClient(f.args,f.options);assert.equal((await c.prepareResearch(id,1,"chatgpt","query","web",false)).state,"consent_required");assert.equal(f.calls.length,0);const r=await c.prepareResearch(id,1,"chatgpt","query","web",true);assert.equal(r.researchId,job);assert.deepEqual(f.calls[1].body,{action:"shared-start",chatId:id,requestId:r.request});assert.equal((await c.finishResearch(id,r.request)).state,"settled");assert.deepEqual(f.calls.at(-1).body,{action:"shared-chat-turn",chatId:id,requestId:r.request});});
 test("new device discovers unresolved exact turn",async()=>{const f=fixture(()=>({state:"unknown",request:item,revision:3,model:"chatgpt",responseLength:"long",researchMode:"web",researchId:job}));const c=await createSharedHistoryClient(f.args,f.options);assert.equal((await c.pendingTurn(id)).request,item);assert.equal(f.calls[0].body.p_chat,id);});
+
+test("combined file and research waits for verified batch, consent and ready job before generation",async()=>{
+ const marker="ONLY_IN_FILE_BYTES",target={...file,blob:new Blob([marker],{type:"text/plain"}),size:marker.length};
+ const desc={...descriptor,size:target.size};let exactRequest=null;
+ const f=fixture((url,body)=>{
+  if(url.endsWith("upload_for_chat_v2"))return {state:"not_found"};
+  if(url.endsWith("upload_prepare_v2"))return {state:"prepared",batch,revision:2,items:[desc]};
+  if(url.endsWith("shared-history-storage"))return {state:"received"};
+  if(url.endsWith("upload_status_v2"))return {state:"ready",batch,revision:2,items:[{...desc,state:"received"}]};
+  if(url.endsWith("research_prepare_files_v2")){exactRequest=body.p_request;assert.equal(body.p_batch,batch);assert.equal(body.p_query,"search question");assert.equal(body.p_confirmed,true);assert.equal(body.p_mode,"web");assert.equal(body.p_revision,2);assert.ok(!JSON.stringify(body).includes(marker));return {state:"research_pending",revision:3};}
+  if(url.endsWith("/research")){assert.equal(body.requestId,exactRequest);assert.deepEqual(Object.keys(body).sort(),["action","chatId","requestId"]);return body.action==="shared-start"?{state:"queued",researchId:job}:{state:"research_answer_pending",researchId:job,revision:4};}
+  assert.equal(body.action,"shared-chat-turn");assert.equal(body.requestId,exactRequest);return {state:"settled",revision:5};
+ });
+ const c=await createSharedHistoryClient(f.args,f.options);
+ assert.equal((await c.sendFiles(id,1,"chatgpt","search question",[target],{researchMode:"web"})).state,"consent_required");
+ assert.equal((await c.sendFiles(id,1,"grok-4.6","search question",[target],{researchMode:"web",confirmed:true})).state,"model_unavailable");
+ assert.equal(f.calls.length,0);
+ const r=await c.sendFiles(id,1,"chatgpt","search question",[target],{researchMode:"web",confirmed:true});
+ assert.equal(r.preparedConfirmed,true);assert.equal(r.researchId,job);assert.equal(r.request,exactRequest);
+ assert.equal(await f.calls.find(x=>x.url.endsWith("shared-history-storage")).body.text(),marker);
+ assert.ok(!f.calls.some(x=>x.url.endsWith("/genapi")||x.url.endsWith("turn_prepare_files_v2")));
+ const done=await c.finishResearch(id,r.request);assert.equal(done.state,"settled");assert.deepEqual(f.calls.at(-1).body,{action:"shared-chat-turn",chatId:id,requestId:r.request});
+});
+test("combined ready batch requires re-use and lost prepare cannot send a new request",async()=>{
+ let prepareRequest;
+ const f=fixture((url,body)=>{
+  if(url.endsWith("upload_for_chat_v2"))return {state:"ready",batch,revision:2,items:[{...descriptor,state:"received"}]};
+  if(url.endsWith("research_prepare_files_v2")){prepareRequest=body.p_request;throw Error("lost receipt");}
+  if(url.endsWith("turn_status_v2")){assert.equal(body.p_request,prepareRequest);return {state:"research_pending",revision:3};}
+  if(url.endsWith("/research")){assert.deepEqual(body,{action:"shared-start",chatId:id,requestId:prepareRequest});return {state:"queued",researchId:job};}
+  throw Error("unexpected");
+ });const c=await createSharedHistoryClient(f.args,f.options);
+ assert.equal((await c.sendFiles(id,2,"chatgpt","question",[],{researchMode:"deep",confirmed:true})).state,"upload_pending");
+ assert.equal(f.calls.length,1);
+ const r=await c.sendFiles(id,2,"chatgpt","question",[],{researchMode:"deep",confirmed:true,useExisting:true});
+ assert.equal(r.state,"queued");assert.equal(r.request,prepareRequest);assert.equal(f.calls.filter(x=>x.url.endsWith("research_prepare_files_v2")).length,1);assert.equal(f.calls.filter(x=>x.url.endsWith("/genapi")).length,0);
+});
