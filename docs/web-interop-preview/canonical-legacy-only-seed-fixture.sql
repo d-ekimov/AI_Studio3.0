@@ -187,10 +187,13 @@ BEGIN
  IF canonical_fixture.seed(a,t,'70000000-0000-4000-8000-000000000011',true)->>'state'<>'replay' OR canonical_fixture.seed(a,t,'70000000-0000-4000-8000-000000000012',true)->>'state'<>'already_seeded' THEN RAISE EXCEPTION 'seed idempotence';END IF;
  IF canonical_fixture.append_user(a,c,1,'70000000-0000-4000-8000-000000000013','60000000-0000-4000-8000-000000000016','New synthetic')->>'state'<>'updated' OR canonical_fixture.append_user(a,c,1,'70000000-0000-4000-8000-000000000013','60000000-0000-4000-8000-000000000016','New synthetic')->>'state'<>'replay' OR canonical_fixture.append_user(a,c,1,'70000000-0000-4000-8000-000000000014','60000000-0000-4000-8000-000000000017','Stale synthetic')->>'state'<>'conflict' THEN RAISE EXCEPTION 'write CAS/idempotence';END IF;
  IF (SELECT jsonb_array_length(envelope->'messages') FROM canonical_fixture.records WHERE owner_id=a AND chat_id=c)<>3 OR NOT (SELECT envelope->'messages'->0 IS NOT DISTINCT FROM v->'messages'->0 FROM canonical_fixture.records WHERE owner_id=a AND chat_id=c) THEN RAISE EXCEPTION 'canonical append lost originals';END IF;
- IF canonical_fixture.remove_record(a,c,2,'70000000-0000-4000-8000-000000000015',true)->>'state'<>'deleted' OR canonical_fixture.seed(a,t,'70000000-0000-4000-8000-000000000011',true)->>'state'<>'blocked_tombstone' OR EXISTS(SELECT 1 FROM canonical_fixture.records WHERE owner_id=a AND chat_id=c AND (envelope IS NOT NULL OR source_digest IS NOT NULL)) THEN RAISE EXCEPTION 'tombstone/replay';END IF;
+ IF canonical_fixture.remove_record(a,c,2,'70000000-0000-4000-8000-000000000015',true)->>'state'<>'deleted' THEN RAISE EXCEPTION 'canonical delete did not complete';END IF;
+ IF canonical_fixture.seed(a,t,'70000000-0000-4000-8000-000000000011',true)->>'state'<>'blocked_tombstone' THEN RAISE EXCEPTION 'deleted source replay not refused';END IF;
+ IF EXISTS(SELECT 1 FROM canonical_fixture.records WHERE owner_id=a AND chat_id=c AND (envelope IS NOT NULL OR source_digest IS NOT NULL OR NOT deleted)) THEN RAISE EXCEPTION 'tombstone retained content';END IF;
  IF jsonb_array_length(canonical_fixture.source(a,c)->'messages')<>2 THEN RAISE EXCEPTION 'fixture should not modify source records';END IF;
  t:=canonical_fixture.preview(a,empty_id);
- IF canonical_fixture.seed(a,t,'70000000-0000-4000-8000-000000000016',true)->>'state'<>'created' OR (SELECT jsonb_array_length(envelope->'messages') FROM canonical_fixture.records WHERE owner_id=a AND chat_id=empty_id)<>0 THEN RAISE EXCEPTION 'empty chat lost';END IF;
+ IF canonical_fixture.seed(a,t,'70000000-0000-4000-8000-000000000016',true)->>'state'<>'created' THEN RAISE EXCEPTION 'empty chat seed refused';END IF;
+ IF (SELECT jsonb_array_length(envelope->'messages') FROM canonical_fixture.records WHERE owner_id=a AND chat_id=empty_id) IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'empty chat lost';END IF;
  t:=canonical_fixture.preview(a,'20000000-0000-4000-8000-000000000005');PERFORM set_config('canonical_fixture.stale_ticket',t::text,false);
 END $t$;
 RESET ROLE;
@@ -205,7 +208,8 @@ SELECT set_config('request.jwt.claim.sub','10000000-0000-4000-8000-000000000002'
 DO $t$ DECLARE b uuid:='10000000-0000-4000-8000-000000000002';c uuid:='20000000-0000-4000-8000-000000000006';v jsonb;BEGIN
  IF EXISTS(SELECT 1 FROM canonical_fixture.records) THEN RAISE EXCEPTION 'foreign canonical rows exposed';END IF;
  v:=canonical_fixture.preview(b,c);
- IF canonical_fixture.seed(b,v,'70000000-0000-4000-8000-000000000011',true)->>'state'<>'created' OR (SELECT count(*) FROM canonical_fixture.records)<>1 THEN RAISE EXCEPTION 'second account separation/idempotence scope';END IF;
+ IF canonical_fixture.seed(b,v,'70000000-0000-4000-8000-000000000011',true)->>'state'<>'created' THEN RAISE EXCEPTION 'second account seed failed';END IF;
+ IF (SELECT count(*) FROM canonical_fixture.records)<>1 THEN RAISE EXCEPTION 'second account separation/idempotence scope';END IF;
  IF EXISTS(SELECT 1 FROM canonical_fixture.records WHERE owner_id<>b) THEN RAISE EXCEPTION 'cross-account record';END IF;
 END $t$;
 RESET ROLE;
