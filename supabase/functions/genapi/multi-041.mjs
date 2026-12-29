@@ -12,6 +12,7 @@ export class MultiControlError extends Error {
 const storageError=error=>{
  const msg=String(error?.message||"");
  if(/^(chat_scope|branch_scope|round_conflict|round_pending|invalid_chats)$/.test(msg))return new MultiControlError(msg,msg.includes("scope")?404:409);
+ if(msg.startsWith("native attachment"))return new MultiControlError("attachment_unavailable",409);
  return new MultiControlError("storage_unavailable",503);
 };
 export const roundMap=r=>r?{
@@ -35,7 +36,7 @@ export function publicRoundForClient(round,legacy) {
 }
 export function publicRound(r){
  const step=r.steps?.[r.currentIndex],failed=r.status==="stopped"&&step?.status==="failed";
- return {id:r.id,chatId:r.chatId,branchId:r.branchId,participants:r.plan.participants,prompt:r.plan.prompt,
+ return {id:r.id,chatId:r.chatId,branchId:r.branchId,participants:r.plan.participants,prompt:r.plan.prompt,...(Array.isArray(r.plan.attachments)?{attachments:r.plan.attachments}:{}),
  createdAt:r.createdAt,updatedAt:r.updatedAt,status:r.status,replies:r.replies,reason:r.reason??null,
  steps:r.steps,currentIndex:r.currentIndex,stopRequested:r.stopRequested,
  canResume:r.status==="stopped"&&r.reason==="owner_stopped",
@@ -64,6 +65,15 @@ export function createOwnerRuntime041(client,env) {
    await rpc("multi_041_create",{p_user:userId,p_chat:chatId,p_branch:branchId,p_round:roundId,p_plan:plan});
    const round=await store.load(roundId,userId);
    if(!round||round.chatId!==chatId||round.branchId!==branchId)throw new MultiControlError("round_scope_mismatch",404);
+   return round;
+  },
+  async createRoundWithAttachments({userId,session,aal,chatId,branchId,roundId,batch,plan}){
+   guard(userId);
+   if(plan?.attachments!==undefined)throw new MultiControlError("invalid_round");
+   const id=await rpc("multi_041_create_with_attachments_v2",{p_owner:userId,p_session:session,p_aal:aal,p_chat:chatId,p_branch:branchId,p_round:roundId,p_batch:batch,p_plan:plan});
+   if(id!==roundId)throw new MultiControlError("round_scope_mismatch",404);
+   const round=await store.load(roundId,userId);
+   if(!round||round.userId!==userId||round.chatId!==chatId||round.branchId!==branchId||!Array.isArray(round.plan?.attachments)||round.plan.attachments.length<1||round.plan.attachments.length>4)throw new MultiControlError("round_scope_mismatch",404);
    return round;
   },
   async proveAttachment({userId,session,aal,chatId,branchId,roundId,attemptId,file}){
