@@ -57,7 +57,7 @@ LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $f$
 DECLARE ext text;BEGIN
  IF p_kind NOT IN('chat','multi') OR d IS NULL OR d->>'chat' IS NULL OR d->>'path' IS NULL OR d->>'sha256' IS NULL THEN RETURN NULL;END IF;
  ext:=split_part(d->>'path','.',2);
- IF d->>'path' IS DISTINCT FROM p_owner::text||'/'||p_kind||'/'||d->>'chat'||'/'||p_item::text||'.'||ext THEN RETURN NULL;END IF;
+ IF d->>'path' IS DISTINCT FROM (p_owner::text||'/'||p_kind||'/'||(d->>'chat')||'/'||p_item::text||'.'||ext) THEN RETURN NULL;END IF;
  IF NOT ravdic_shared_route_private.upload_descriptor_valid(jsonb_build_object('name',d->>'name','mime',d->>'mime','size',d->'size','ext',ext,'sha256',d->>'sha256')) THEN RETURN NULL;END IF;
  RETURN sha256(convert_to(jsonb_build_object('chat',d->>'chat','path',d->>'path','name',d->>'name','mime',d->>'mime','size',d->'size','sha256',d->>'sha256')::text,'UTF8'));
 END $f$;
