@@ -90,7 +90,8 @@ END $f$;
 CREATE OR REPLACE FUNCTION ravdic_shared_route_private.guard_pending_title() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $f$
 BEGIN
- IF current_user='ravdic_shared_writer' AND NEW.title IS DISTINCT FROM OLD.title AND (EXISTS(SELECT 1 FROM ravdic_shared_route_private.turns WHERE user_id=OLD.user_id AND chat_id=OLD.id AND state NOT IN('settled','cancelled')) OR EXISTS(SELECT 1 FROM ravdic_shared_route_private.upload_batches WHERE user_id=OLD.user_id AND chat_id=OLD.id AND state NOT IN('consumed','cancelled'))) THEN RAISE EXCEPTION 'Shared turn pending' USING ERRCODE='40001';END IF;
+ IF current_user<>'ravdic_shared_writer' OR NEW.title IS NOT DISTINCT FROM OLD.title THEN RETURN NEW;END IF;
+ IF (EXISTS(SELECT 1 FROM ravdic_shared_route_private.turns WHERE user_id=OLD.user_id AND chat_id=OLD.id AND state NOT IN('settled','cancelled')) OR EXISTS(SELECT 1 FROM ravdic_shared_route_private.upload_batches WHERE user_id=OLD.user_id AND chat_id=OLD.id AND state NOT IN('consumed','cancelled'))) THEN RAISE EXCEPTION 'Shared turn pending' USING ERRCODE='40001';END IF;
  RETURN NEW;
 END $f$;
 

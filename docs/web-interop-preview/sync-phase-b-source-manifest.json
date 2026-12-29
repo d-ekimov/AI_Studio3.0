@@ -1,7 +1,7 @@
 [
   {
     "file": "shared-real-text-turn-candidate.sql",
-    "blob": "9992290964a002a67164c6ca4e6127b911038ec4"
+    "blob": "3973d01e18013cd37acfc5a6aa6ffd028a90ca54"
   },
   {
     "file": "shared-real-storage-delete-candidate.sql",
@@ -13,6 +13,6 @@
   },
   {
     "file": "shared-upload-ticket-candidate.sql",
-    "blob": "9bdc5ada1e7628fa0ca2c63c888be6d04fc37834"
+    "blob": "e1aeb05b8941b27bba82a1fa81d7e2d06eb73ba0"
   }
 ]
