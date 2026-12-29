@@ -1,7 +1,7 @@
 name: Real local Storage API rehearsal
 on:
   push:
-    branches: ['work/086-real-local-storage-api-20261229']
+    branches: ['work/088-storage-absence-proof-20261229']
 permissions:
   contents: read
 jobs:
@@ -10,6 +10,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --test docs/web-interop-preview/shared-delete-worker.test.mjs
       - name: Start disposable official Supabase local stack
         run: |
           set -euo pipefail

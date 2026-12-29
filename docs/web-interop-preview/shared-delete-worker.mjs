@@ -6,7 +6,26 @@ export function createDeleteStorageTransport({supabaseUrl,serviceKey,fetcher=fet
  const base=u.origin+"/storage/v1/object/chat-attachments";const headers={authorization:"Bearer "+serviceKey,apikey:serviceKey};
  return {
   remove:async(path)=>{const r=await fetcher(base,{method:"DELETE",headers:{...headers,"content-type":"application/json"},body:JSON.stringify({prefixes:[path]}),redirect:"error",signal:AbortSignal.timeout(15000)});return r.ok;},
-  absence:async(path)=>{const encoded=path.split("/").map(encodeURIComponent).join("/");const r=await fetcher(base+"/"+encoded,{method:"HEAD",headers,redirect:"error",signal:AbortSignal.timeout(10000)});return r.status===404?"absent":r.ok?"present":"unknown";}
+  absence:async(path)=>{
+   const encoded=path.split("/").map(encodeURIComponent).join("/");
+   const head=await fetcher(base+"/"+encoded,{method:"HEAD",headers,redirect:"error",signal:AbortSignal.timeout(10000)});
+   if(head.ok)return "present";
+   if(![400,404,405].includes(head.status))return "unknown";
+   // Some Storage versions return HTTP 400 for absence on HEAD. Only an authenticated,
+   // exact-object GET with a specific object-not-found error can corroborate DB absence.
+   const r=await fetcher(u.origin+"/storage/v1/object/authenticated/chat-attachments/"+encoded,{method:"GET",headers,redirect:"error",signal:AbortSignal.timeout(10000),cache:"no-store"});
+   if(r.ok){try{await r.body?.cancel();}catch{}return "present";}
+   if(![400,404].includes(r.status)||!(r.headers.get("content-type")||"").toLowerCase().includes("application/json")||!r.body)return "unknown";
+   const reader=r.body.getReader(),chunks=[];let size=0;
+   try{for(;;){const x=await reader.read();if(x.done)break;size+=x.value.length;if(size>4096){await reader.cancel();return "unknown";}chunks.push(x.value);}}finally{reader.releaseLock();}
+   try{const bytes=new Uint8Array(size);let offset=0;for(const x of chunks){bytes.set(x,offset);offset+=x.length;}
+    const j=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+    if(j?.code==="NoSuchKey")return "absent";
+    const error=typeof j?.error==="string"?j.error.toLowerCase():"",message=typeof j?.message==="string"?j.message.toLowerCase():"";
+    if(String(j?.statusCode)==="404"&&["not_found","not found","nosuchkey"].includes(error)&&["object not found","the specified key does not exist.","the specified key does not exist"].includes(message))return "absent";
+   }catch{}
+   return "unknown";
+  }
  };
 }
 export function createDeleteStore({supabaseUrl,serviceKey,fetcher=fetch}){
@@ -24,7 +43,7 @@ export async function runDeleteTicket({owner,ticket,store,storage}){
  for(const row of plan.paths){
   if(row.state==="present"){try{await storage.remove(row.path);}catch{}}
   let evidence;try{evidence=await storage.absence(row.path);}catch{return {state:"deleting"};}
-  // Exact HTTP 404 with the server credential, then independent database absence acknowledgement.
+  // Explicit authenticated object-not-found evidence, then independent database absence acknowledgement.
   if(evidence!=="absent")return {state:evidence==="present"&&row.state==="absent"?"conflict":"deleting"};
   let ack;try{ack=await store.ack(owner,ticket,row.path);}catch{return {state:"deleting"};}
   if(ack.state!=="gone"&&ack.state!=="deleted")return {state:"deleting"};
