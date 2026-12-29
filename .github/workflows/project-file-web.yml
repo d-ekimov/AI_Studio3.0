@@ -1,0 +1,13 @@
+name: Web project files (isolated)
+on:
+  push:
+    branches: ['work/146-project-file-web-management-20261229']
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --check app.js && node --test shared-project-files.test.mjs
+      - run: npm ci --ignore-scripts && npm test
