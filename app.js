@@ -1468,6 +1468,16 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     }catch{if(workspaceClient===c&&currentUser?.id===owner){workspaceState="refresh_required";try{workspacePending=c.hasPending();}catch{}toast("Сервер не подтвердил действие. Сначала обнови данные.");}return false;}
     finally{if(workspaceClient===c&&currentUser?.id===owner){workspaceBusy=false;renderProjects();renderTasks();}}
   }
+  async function showProjectMemory(project){
+    if(!workspaceEditable()||!sharedSync||!currentUser)return;
+    const transport=sharedSync,owner=currentUser.id,token=crypto.randomUUID(),dialog=$("#appDialog");
+    try{const [{createCanonicalProjectMemoryClient},{createProjectMemoryPanel}]=await Promise.all([import("./shared-project-memory-client.mjs"),import("./shared-project-memory-ui.mjs")]);if(sharedSync!==transport||currentUser?.id!==owner||!projects.some(x=>x.id===project.id)||dialog.open)return;
+      openDialog("Память проекта: "+project.name,"Записи хранятся приватно в облаке. В модель они попадут только после отдельного выбора контекста.","Закрыть",()=>{});
+      dialog.dataset.projectMemory=token;const root=$("#dialogFields"),alive=()=>dialog.open&&dialog.dataset.projectMemory===token&&sharedSync===transport&&currentUser?.id===owner;
+      const panel=createProjectMemoryPanel({root,client:createCanonicalProjectMemoryClient(transport,{owner,project:project.id}),isCurrent:alive,onRevision:async revision=>{if(alive()&&workspaceView?.revision!==revision)await loadProjectsAndTasks();}});
+      await panel.refresh();
+    }catch{if(sharedSync===transport&&currentUser?.id===owner)toast("Память проекта пока недоступна.");}
+  }
   function workspaceProjectDialog(p=null){
     if(!workspaceEditable()){toast("Общее хранилище недоступно.");return;}
     const base=workspaceView.revision,id=p?.id||crypto.randomUUID();
@@ -1560,13 +1570,14 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
         const actions=document.createElement("div");actions.className="workflow-actions";
         const add=(name,action,disabled=false)=>{const b=document.createElement("button");b.type="button";b.className="outline-btn";b.textContent=name;b.disabled=disabled;b.addEventListener("click",action);actions.append(b);};
         add("Задачи проекта",()=>{workspaceTaskFilter=p.id;go("tasks");renderTasks();});
+        add("Память проекта",()=>showProjectMemory(p),!workspaceEditable());
         add("Обсудить с ИИ",()=>{if(chatSending)return;newChat();void chooseChatProject(p.id);},!workspaceEditable()||chatSending);
         add("Чаты проекта",()=>showLinkedProjectChats(p),!workspaceEditable()||chatSending);
         add("Обсудить в Мульти-ИИ",()=>{if(multiSending||multiOpening)return;go("multi");void chooseMultiProject(p.id);},!workspaceEditable()||multiSending||multiOpening);
         add("Мульти-ИИ проекта",()=>showLinkedNativeProjectChats(p),!workspaceEditable()||multiSending||multiOpening);
         add("Добавить задачу",()=>workspaceTaskDialog(null,p.id),!workspaceEditable());
         add(p.archived?"Вернуть из архива":"Архивировать",()=>workspaceChange(workspaceView.revision,{action:"project_patch",id:p.id,patch:{archived:!p.archived}}),!workspaceEditable());
-        add("Удалить",()=>{if(confirm("Удалить проект? Связанные задачи останутся в личном списке."))void workspaceChange(workspaceView.revision,{action:"project_delete",id:p.id,confirmed:true},"Проект удалён.");},!workspaceEditable());
+        add("Удалить",()=>{if(confirm("Удалить проект и его записи памяти? Связанные задачи останутся в личном списке, старые сообщения не изменятся."))void workspaceChange(workspaceView.revision,{action:"project_delete",id:p.id,confirmed:true},"Проект удалён.");},!workspaceEditable());
         const order=projects.map(x=>x.id),at=order.indexOf(p.id);
         for(const [label,step] of [["↑",-1],["↓",1]])add(label,()=>{const ids=[...order];[ids[at],ids[at+step]]=[ids[at+step],ids[at]];void workspaceChange(workspaceView.revision,{action:"project_reorder",ids});},!workspaceEditable()||at+step<0||at+step>=order.length);
         card.append(actions);
@@ -1819,7 +1830,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     );
   });
   function openDialog(title,text,confirmLabel,onConfirm,fields=[]){
-    const d=$("#appDialog");$("#dialogTitle").textContent=title;$("#dialogText").textContent=text;$("#dialogConfirm").textContent=confirmLabel;const box=$("#dialogFields");box.innerHTML="";
+    const d=$("#appDialog");delete d.dataset.projectMemory;$("#dialogTitle").textContent=title;$("#dialogText").textContent=text;$("#dialogConfirm").textContent=confirmLabel;const box=$("#dialogFields");box.innerHTML="";
     fields.forEach(f=>{const wrap=document.createElement("div");wrap.className="dialog-field";const label=document.createElement("label");label.textContent=f.label;label.htmlFor=f.id;const input=document.createElement(f.options?"select":f.multiline?"textarea":"input");input.id=f.id;if(f.options){for(const item of f.options){const opt=document.createElement("option");opt.value=item.value;opt.textContent=item.label;input.append(opt);}}else{input.placeholder=f.placeholder||"";if(f.multiline)input.rows=3;else if(f.type)input.type=f.type;if(f.maxLength)input.maxLength=f.maxLength;}if(f.value!=null)input.value=f.value;wrap.append(label,input);box.appendChild(wrap);});
         $("#dialogConfirm").onclick = async (e) => {
       e.preventDefault();
