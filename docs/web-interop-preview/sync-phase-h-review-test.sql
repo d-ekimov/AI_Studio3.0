@@ -3,8 +3,8 @@ DO $f$ BEGIN IF to_regnamespace('ravdic_shared_route_private') IS NOT NULL THEN 
 \ir sync-phase-h-install-fixture.sql
 DO $f$ BEGIN IF EXISTS(SELECT 1 FROM ravdic_shared_route_private.control WHERE mode<>'disabled' OR native_multi_research_ready OR native_project_ready OR multi_memory_editor_ready OR project_file_copy_ready) OR EXISTS(SELECT 1 FROM ravdic_shared_route_private.native_multi_research_bindings) OR EXISTS(SELECT 1 FROM ravdic_shared_route_private.project_file_copy_intents) THEN RAISE EXCEPTION 'default native research/project not closed';END IF;END $f$;
 SET ROLE service_role;
-DO $f$ DECLARE a uuid:='11111111-1111-4111-8111-111111111111';c uuid:=gen_random_uuid();b uuid:=gen_random_uuid();r uuid:=gen_random_uuid();plan jsonb:='{"historyMode":"standard","participants":[{"modelId":"gpt-6-sol","name":"GPT"},{"modelId":"gemini-3-7-flash","name":"Gemini"}],"prompt":"native fixture","sharePreviousRounds":true,"discussionMode":"independent"}';v public.multi_rounds;j public.research_jobs;BEGIN
- v:=public.multi_041_create(a,c,b,r,plan);IF v.id IS DISTINCT FROM r THEN RAISE EXCEPTION 'old native create failed';END IF;
+DO $f$ DECLARE a uuid:='11111111-1111-4111-8111-111111111111';c uuid:=gen_random_uuid();b uuid:=gen_random_uuid();r uuid:=gen_random_uuid();plan jsonb:='{"historyMode":"standard","participants":[{"modelId":"gpt-6-sol","name":"GPT"},{"modelId":"gemini-3-7-flash","name":"Gemini"}],"prompt":"native fixture","sharePreviousRounds":true,"discussionMode":"independent"}';v uuid;j public.research_jobs;BEGIN
+ v:=public.multi_041_create(a,c,b,r,plan);IF v IS DISTINCT FROM r THEN RAISE EXCEPTION 'old native create failed';END IF;
  IF NOT EXISTS(SELECT 1 FROM public.multi_041_list(a,'',NULL,NULL,NULL,NULL,10) WHERE chat_id=c) OR NOT EXISTS(SELECT 1 FROM public.multi_041_restore(a,c,b,NULL,10) WHERE content='native fixture') THEN RAISE EXCEPTION 'old native list or restore failed';END IF;
  PERFORM public.multi_041_step(r,a,'stop',NULL,'{}'::jsonb);
  PERFORM public.multi_041_delete(a,ARRAY[c]);

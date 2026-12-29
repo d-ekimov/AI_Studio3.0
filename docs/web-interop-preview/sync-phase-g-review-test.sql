@@ -11,8 +11,8 @@ DO $f$ DECLARE c uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4';m uuid:=gen_random
 END $f$;
 RESET ROLE;
 SET ROLE service_role;
-DO $f$ DECLARE a uuid:='11111111-1111-4111-8111-111111111111';c uuid:=gen_random_uuid();b uuid:=gen_random_uuid();r uuid:=gen_random_uuid();plan jsonb:='{"historyMode":"standard","participants":[{"modelId":"gpt-6-sol","name":"GPT"},{"modelId":"gemini-3-7-flash","name":"Gemini"}],"prompt":"native fixture","sharePreviousRounds":true,"discussionMode":"independent"}';v public.multi_rounds;BEGIN
- v:=public.multi_041_create(a,c,b,r,plan);IF v.id IS DISTINCT FROM r THEN RAISE EXCEPTION 'old native create failed';END IF;
+DO $f$ DECLARE a uuid:='11111111-1111-4111-8111-111111111111';c uuid:=gen_random_uuid();b uuid:=gen_random_uuid();r uuid:=gen_random_uuid();plan jsonb:='{"historyMode":"standard","participants":[{"modelId":"gpt-6-sol","name":"GPT"},{"modelId":"gemini-3-7-flash","name":"Gemini"}],"prompt":"native fixture","sharePreviousRounds":true,"discussionMode":"independent"}';v uuid;BEGIN
+ v:=public.multi_041_create(a,c,b,r,plan);IF v IS DISTINCT FROM r THEN RAISE EXCEPTION 'old native create failed';END IF;
  IF NOT EXISTS(SELECT 1 FROM public.multi_041_list(a,'',NULL,NULL,NULL,NULL,10) WHERE chat_id=c) OR NOT EXISTS(SELECT 1 FROM public.multi_041_restore(a,c,b,NULL,10) WHERE content='native fixture') THEN RAISE EXCEPTION 'old native list or restore failed';END IF;
  PERFORM public.multi_041_step(r,a,'stop',NULL,'{}'::jsonb);
  PERFORM public.multi_041_delete(a,ARRAY[c]);
