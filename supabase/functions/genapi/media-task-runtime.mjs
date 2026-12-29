@@ -148,7 +148,7 @@ export function createMediaTaskStore(client){
    async update(owner,id,patch,expectedStatuses){
     return read(client.from("media_generation_tasks").update(patch).eq("user_id",owner).eq("id",id).eq("archived",false).in("status",expectedStatuses).select("*").maybeSingle());
    },
-   async archive(owner,id,reviewed){return read(client.rpc("media_task_archive",{p_user:owner,p_id:id,p_reviewed:reviewed}));}
+   async archive(owner,id,reviewed){const {data,error}=await client.rpc("media_task_archive",{p_user:owner,p_id:id,p_reviewed:reviewed});if(error){if(error.code==="P0001"&&error.message==="gallery_cleanup_required")bad(409,"Сначала удалите облачные копии этой задачи из галереи.");bad(503,"Хранилище задач недоступно.");}return data;}
  };
 }
 export async function mediaTaskAction({body,userId,registered=false,env,store,provider,secret,now=Date.now}){

@@ -32,7 +32,7 @@ function signature(x,b){
  if(x.mime==='audio/mpeg')return starts([73,68,51])||b[0]===255&&(b[1]&224)===224;
  return false;
 }
-export function createWebCloudGalleryPreview(client,{enabled=false,writeEnabled=true,baseUrl,publishableKey,fetcher=fetch,createUrl=URL.createObjectURL,revokeUrl=URL.revokeObjectURL}={}){
+export function createWebCloudGalleryPreview(client,{enabled=false,writeEnabled=true,syncV2=false,baseUrl,publishableKey,fetcher=fetch,createUrl=URL.createObjectURL,revokeUrl=URL.revokeObjectURL}={}){
  let url=null;try{const u=new URL(baseUrl);if(u.protocol==='https:'&&/^[a-z0-9]+\.supabase\.co$/.test(u.hostname)&&u.pathname==='/'&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash)url=u.origin+'/functions/v1/ai-studio-gallery-preview';}catch{}
  let epoch=0;const activeUrls=new Set();
  function invalidate(){epoch++;for(const u of activeUrls)revokeUrl(u);activeUrls.clear();}
@@ -52,7 +52,7 @@ export function createWebCloudGalleryPreview(client,{enabled=false,writeEnabled=
  async function send(b,payload,max,target='gallery'){
   if(!(await current(b)))return {state:'account_changed'};
   try{
-   const r=await fetcher(target==='existing'?url.replace('/functions/v1/ai-studio-gallery-preview','/functions/v1/genapi'):url,{method:'POST',headers:{apikey:publishableKey,Authorization:'Bearer '+b.token,'Content-Type':'application/json','Cache-Control':'no-store'},body:JSON.stringify(payload),credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(45000)});
+   const targets={gallery:syncV2?url.replace('/functions/v1/ai-studio-gallery-preview','/functions/v1/ai-studio-gallery-sync'):url,existing:url.replace('/functions/v1/ai-studio-gallery-preview','/functions/v1/genapi'),capability:url.replace('/functions/v1/ai-studio-gallery-preview','/rest/v1/rpc/ai_gallery_sync_capability_v2'),list:url.replace('/functions/v1/ai-studio-gallery-preview','/rest/v1/rpc/ai_gallery_list_v2'),eligible:url.replace('/functions/v1/ai-studio-gallery-preview','/rest/v1/rpc/ai_gallery_eligible_v2'),archive:url.replace('/functions/v1/ai-studio-gallery-preview','/rest/v1/rpc/ai_gallery_archive_status_v2')};if(!Object.hasOwn(targets,target))invalid();const r=await fetcher(targets[target],{method:'POST',headers:{apikey:publishableKey,Authorization:'Bearer '+b.token,'Content-Type':'application/json','Cache-Control':'no-store'},body:JSON.stringify(payload),credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(45000)});
    if(!(await current(b)))return {state:'account_changed'};
    const bound=r.ok?max:65536,len=r.headers.get('content-length'),coding=(r.headers.get('content-encoding')||'identity').trim().toLowerCase();
    // Browser fetch exposes decoded bytes; Content-Length is wire size for encoded bodies.
@@ -68,17 +68,40 @@ export function createWebCloudGalleryPreview(client,{enabled=false,writeEnabled=
   }catch{return {state:b.mark!==epoch?'account_changed':'unknown'};}
  }
  function parse(r){try{return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(r.bytes));}catch{return null;}}
+ async function capabilityFor(b){
+  if(!syncV2)return {state:'ok',enabled:true,writeEnabled:writeEnabled===true};
+  const r=await send(b,{p_expected:b.id},65536,'capability');if(r.state!=='ok')return r;if(r.status!==200)return {state:r.status===403?'denied':'unavailable'};
+  const x=parse(r);if(!exact(x,['version','enabled','writeEnabled'])||x.version!==2||typeof x.enabled!=='boolean'||typeof x.writeEnabled!=='boolean'||x.writeEnabled&&!x.enabled)return {state:'invalid_response'};
+  return {state:'ok',enabled:x.enabled,writeEnabled:writeEnabled===true&&x.writeEnabled};
+ }
+ async function capability(){const b=await start();if(!b)return {state:enabled?'denied':'not_enabled'};return capabilityFor(b);}
+ const pageArgs=(b,limit,before)=>({p_expected:b.id,p_limit:limit,p_before_time:before?.createdAt??null,p_before_task:before?.taskId??null,p_before_index:before?.index??null});
+ function eligiblePage(x,limit,before){
+  if(!exact(x,['state','items','next'])||x.state!=='ok'||!Array.isArray(x.items)||x.items.length>limit)invalid();let prev=before;const ids=new Set();
+  for(const z of x.items){if(!exact(z,['taskId','index','kind','model','mode','createdAt','state'])||!TASK.test(z.taskId||'')||!index(z.index)||!stamp(z.createdAt)||!Object.hasOwn(LIMIT,z.kind)||typeof z.model!=='string'||z.model.length>100||typeof z.mode!=='string'||z.mode.length>100||!['eligible','pending_import','review_required','deleting'].includes(z.state)||ids.has(z.taskId+':'+z.index)||prev&&!earlier(z,prev))invalid();ids.add(z.taskId+':'+z.index);prev=z;}
+  if(x.next!==null&&(!cursor(x.next)||x.items.length!==limit||!prev||x.next.taskId!==prev.taskId||x.next.index!==prev.index||x.next.createdAt!==prev.createdAt))invalid();
+  return {state:'ok',items:Object.freeze(x.items.map(z=>Object.freeze({...z}))),next:x.next?Object.freeze({...x.next}):null};
+ }
+ async function archiveStatus(taskId){
+  if(!syncV2||!TASK.test(taskId||''))return {state:'invalid'};
+  const b=await start();if(!b)return {state:'denied'};const cap=await capabilityFor(b);if(cap.enabled!==true)return {state:'denied'};
+  const r=await send(b,{p_expected:b.id,p_task:taskId},65536,'archive');if(r.state!=='ok')return r;if(r.status!==200)return {state:'unavailable'};
+  const x=parse(r);if(x?.state==='not_found')return {state:'not_found'};if(!exact(x,['state','items'])||!['clear','cleanup_required'].includes(x.state)||!Array.isArray(x.items)||x.items.length>8||x.items.some(i=>!exact(i,['index','state'])||!index(i.index)||!['fetching','ready','review_required','deleting','deleted'].includes(i.state)))return {state:'invalid_response'};return x;
+ }
  async function list({limit=20,before=null}={}){
   if(!Number.isInteger(limit)||limit<1||limit>50||before!==null&&!cursor(before))return {state:'invalid'};
   const b=await start();if(!b)return {state:enabled?'denied':'not_enabled'};
-  const r=await send(b,{action:'list',limit,cursor:before},262144);
+  const cap=await capabilityFor(b);if(cap.enabled!==true)return {state:cap.state==='ok'?'not_enabled':cap.state};
+  const r=await (syncV2?send(b,pageArgs(b,limit,before),262144,'list'):send(b,{action:'list',limit,cursor:before},262144));
   if(r.state!=='ok')return r;if(r.status!==200)return {state:r.status===403?'denied':'unavailable'};
-  try{return page(parse(r),limit,before);}catch{return {state:'invalid_response'};}
+  try{const result=page(parse(r),limit,before);if(syncV2&&result.rows.some(x=>x.reportedProviderCost!==null||x.userChargeMinor!==null))invalid();return result;}catch{return {state:'invalid_response'};}
  }
  async function existing({before=null}={}){
   if(writeEnabled!==true)return {state:'read_only'};
-  if(before!==null&&!stamp(before))return {state:'invalid'};
+  if(before!==null&&(syncV2?!cursor(before):!stamp(before)))return {state:'invalid'};
   const b=await start();if(!b)return {state:enabled?'denied':'not_enabled'};
+  const cap=await capabilityFor(b);if(cap.writeEnabled!==true)return {state:cap.state==='ok'?'read_only':cap.state};
+  if(syncV2){const r=await send(b,pageArgs(b,20,before),262144,'eligible');if(r.state!=='ok')return r;if(r.status!==200)return {state:'unavailable'};try{return eligiblePage(parse(r),20,before);}catch{return {state:'invalid_response'};}}
   const r=await send(b,{action:'media-task-list',...(before===null?{}:{before})},262144,'existing');
   if(r.state!=='ok')return r;if(r.status!==200)return {state:r.status===403?'denied':'unavailable'};
   const x=parse(r);
@@ -96,6 +119,7 @@ export function createWebCloudGalleryPreview(client,{enabled=false,writeEnabled=
   if(writeEnabled!==true)return {state:'read_only'};
   if(!TASK.test(taskId||'')||!index(i)||action==='remove'&&confirmed!==true)return {state:action==='remove'?'consent_required':'invalid'};
   const b=await start();if(!b)return {state:enabled?'denied':'not_enabled'};
+  const cap=await capabilityFor(b);if(cap.writeEnabled!==true)return {state:cap.state==='ok'?'read_only':cap.state};
   const r=await send(b,{action,taskId,index:i,...(action==='remove'?{confirmed:true}:{})},65536);
   if(r.state!=='ok')return r;
   const x=parse(r);if(!exact(x,['state']))return {state:'unknown'};
@@ -105,6 +129,7 @@ export function createWebCloudGalleryPreview(client,{enabled=false,writeEnabled=
  async function open(itemInfo){
   if(!item(itemInfo))return {state:'invalid'};
   const b=await start();if(!b)return {state:enabled?'denied':'not_enabled'};
+  const cap=await capabilityFor(b);if(cap.enabled!==true)return {state:'denied'};
   const r=await send(b,{action:'read',taskId:itemInfo.taskId,index:itemInfo.index},itemInfo.bytes);
   if(r.state!=='ok')return r;if(r.status!==200)return {state:r.status===403?'denied':'unavailable'};
   if(r.bytes.length!==itemInfo.bytes||!signature(itemInfo,r.bytes)||r.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!==itemInfo.mime||!r.headers.get('cache-control')?.toLowerCase().includes('no-store')||r.headers.get('x-content-type-options')?.toLowerCase()!=='nosniff')return {state:'invalid_response'};
@@ -112,5 +137,5 @@ export function createWebCloudGalleryPreview(client,{enabled=false,writeEnabled=
   const objectUrl=createUrl(new Blob([r.bytes],{type:itemInfo.mime}));activeUrls.add(objectUrl);
   return {state:'ok',objectUrl,mime:itemInfo.mime,release:()=>release(objectUrl)};
  }
- return Object.freeze({list,existing,materialize:(t,i)=>mutate('materialize',t,i),remove:(t,i,confirmed)=>mutate('remove',t,i,confirmed),open,invalidate,release,close});
+ return Object.freeze({capability,list,existing,archiveStatus,materialize:(t,i)=>mutate('materialize',t,i),remove:(t,i,confirmed)=>mutate('remove',t,i,confirmed),open,invalidate,release,close});
 }

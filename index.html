@@ -22,6 +22,7 @@
         <button class="nav-item" data-page="multi"><span>✳</span> Мульти-ИИ <span class="nav-tag">NEW</span></button>
         <button class="nav-item" data-page="projects"><span>▦</span> Проекты</button>
         <button class="nav-item" data-page="tasks"><span>☷</span> Задачи</button>
+        <button id="galleryNav" class="nav-item" data-page="gallery" hidden><span>▧</span> Галерея</button>
         <button class="nav-item" data-page="models"><span>✧</span> Модели</button>
       </nav>
       <div class="side-label">ПОСЛЕДНИЕ ЧАТЫ <button id="clearHistory" title="Очистить историю">···</button></div>
@@ -203,6 +204,7 @@
         <div class="task-toolbar"><strong>Все задачи</strong><select id="taskFilter"><option value="all">Все статусы</option><option value="active">В работе</option><option value="done">Выполнено</option></select></div>
         <div class="task-list" id="taskList"></div>
       </section>
+      <section class="page" id="page-gallery"><section id="normalCloudGallery" class="settings-card" hidden aria-label="Личная облачная галерея"></section></section>
       <section class="page" id="page-models">
         <div class="page-header"><div class="eyebrow">ЕДИНОЕ ПОДКЛЮЧЕНИЕ</div><h1>Модели <span>и провайдеры.</span></h1><p>Выбирай модели GenAPI. Доступ и секретный ключ проверяются серверной функцией Supabase.</p></div>
         <div class="provider-list">

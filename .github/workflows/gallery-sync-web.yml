@@ -1,0 +1,13 @@
+name: Unified web gallery sync
+on:
+  push:
+    branches: ['work/162-integrated-gallery-sync-web-20261229']
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: node --check app.js && node --test gallery-sync-web.test.mjs
+      - run: npm ci --ignore-scripts && npm test

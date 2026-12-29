@@ -1,7 +1,7 @@
 name: Real disposable gallery synchronization
 on:
   push:
-    branches: ['work/161-real-gallery-sync-worker-20261229']
+    branches: ['work/162-integrated-gallery-sync-web-20261229']
 permissions:
   contents: read
 jobs:
