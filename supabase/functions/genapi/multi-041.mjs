@@ -25,7 +25,7 @@ export const roundMap=r=>r?{
 // Never invent a reply or allow that client to advance a round after a skip.
 export function assertLegacyRound(round) {
  const replies=round?.replies,participants=round?.plan?.participants;
- if(round?.plan?.attachments!==undefined||!Array.isArray(replies)||!Array.isArray(participants)||!["ready","claimed","completed","stopped","settlement_unknown"].includes(round.status)||
+ if(round?.plan?.attachments!==undefined||round?.previous?.some?.(x=>Array.isArray(x.attachments)&&x.attachments.length)||!Array.isArray(replies)||!Array.isArray(participants)||!["ready","claimed","completed","stopped","settlement_unknown"].includes(round.status)||
    round.currentIndex!==replies.length||replies.length>participants.length||
    replies.some((r,i)=>!r||r.modelId!==participants[i]?.modelId||typeof r.text!=="string"||(r.index!==undefined&&r.index!==i))||
    round.steps?.some(step=>step.status==="skipped"))throw new MultiControlError("client_upgrade_required",409);
@@ -66,6 +66,16 @@ export function createOwnerRuntime041(client,env) {
    const round=await store.load(roundId,userId);
    if(!round||round.chatId!==chatId||round.branchId!==branchId)throw new MultiControlError("round_scope_mismatch",404);
    return round;
+  },
+  async proveHistoricalAttachment({userId,session,aal,chatId,branchId,roundId,attemptId,originMessageId,file}){
+   guard(userId);return await rpc("multi_041_context_attachment_proof_v2",{p_owner:userId,p_session:session,p_aal:aal,p_chat:chatId,p_branch:branchId,p_round:roundId,p_attempt:attemptId,p_origin:originMessageId,p_path:file.path,p_name:file.name,p_mime:file.mime,p_size:file.size});
+  },
+  async restoreRichMessages({userId,chatId,branchId,before=null}){
+   guard(userId);const rows=await rpc("multi_041_restore_rich_v2",{p_user:userId,p_chat:chatId,p_branch:branchId,p_before:before,p_limit:21});
+   if(!Array.isArray(rows)||rows.some(row=>!Array.isArray(row.attachments)||row.attachments.length>4))throw new MultiControlError("storage_unavailable",503);
+   const messages=[];let bytes=0;
+   for(const row of rows.slice(0,20)){const cost=new TextEncoder().encode(JSON.stringify(row)).length;if(messages.length&&bytes+cost>420000)break;messages.push(row);bytes+=cost;}
+   return {messages,nextBefore:rows.length>messages.length?messages.at(-1)?.sequence_no??null:null};
   },
   async authorizeCleanup({userId,session,aal,ticket}){
    guard(userId);return await rpc("multi_041_cleanup_authorize_v2",{p_owner:userId,p_session:session,p_aal:aal,p_ticket:ticket})===true;
@@ -214,10 +224,11 @@ export async function advanceRound041({store,roundId,userId,expectedIndex,reply,
    const records=await memoryStore.loadAuthorized({...scope,query});
    memories=selectMemory({...scope,query,records:round.plan.sharePreviousRounds===false?records.filter(r=>r.visibility==="private"&&r.participantId===p.modelId):records,maxChars:12000});
   }
-  messages=participantMessages(round.plan,i,round.replies,round.previous??[],memories,true);
-  if(round.plan.attachments!==undefined){
+  const attachmentContext={};
+  messages=participantMessages(round.plan,i,round.replies,round.previous??[],memories,true,attachmentContext);
+  if(round.plan.attachments!==undefined||attachmentContext.historyAttachments?.length){
    if(typeof prepareRich!=="function")throw Error("attachment_route_unavailable");
-   providerMessages=await prepareRich({round,participant:p,messages,attemptId:attempt});
+   providerMessages=await prepareRich({round,participant:p,messages,attemptId:attempt,historyAttachments:attachmentContext.historyAttachments??[]});
    if(!Array.isArray(providerMessages)||providerMessages.length<=messages.length)throw Error("attachment_context_missing");
   }
  }catch(e){return await fail(false,{reason:e?.message==="context_limit"?"context_error":"context_preparation_failed"});}

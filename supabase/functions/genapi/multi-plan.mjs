@@ -24,7 +24,8 @@ export function planRound(body, env, userId) {
   if(!Object.hasOwn(HISTORY_LIMITS,historyMode))throw new Error("invalid_history_mode");
   return {historyMode,participants,prompt:body.prompt.trim(),sharePreviousRounds:body.sharePreviousRounds !== false};
 }
-export function participantMessages(plan, index, replies, previous = [], memories = [], indexed=false) {
+export function participantMessages(plan, index, replies, previous = [], memories = [], indexed=false, attachmentContext=null) {
+  if(attachmentContext)attachmentContext.historyAttachments=[];
   const p = plan.participants[index];
   if (!p || !Array.isArray(replies) || (!indexed&&replies.length!==index) || replies.some((r,i)=>{
     const ri=indexed?r.index:i;
@@ -68,10 +69,16 @@ export function participantMessages(plan, index, replies, previous = [], memorie
   }
   if(plan.sharePreviousRounds){
     for(let i=previous.length-1;i>=0&&base.previous.length<limit;i--){
-      const item=previous[i];
-      const cost=JSON.stringify(item)?.length+ (base.previous.length?1:0);
+      const item=previous[i];let visible=item;
+      const rich=item?.attachments!==undefined;
+      if(rich){if(!Array.isArray(item.attachments)||item.attachments.length>4)throw Error("invalid_history");if(item.attachments.length)visible={...item,attachments:item.attachments.map(({name,mime,size})=>({name,mime,size}))};}
+      const cost=JSON.stringify(visible)?.length+ (base.previous.length?1:0);
       if(!Number.isFinite(cost)||cost>remaining)break;
-      base.previous.push(item);remaining-=cost;
+      if(rich&&item.attachments.length){
+        if(!attachmentContext||item.role!=="user")throw Error("attachment_context_unavailable");
+        attachmentContext.historyAttachments.unshift({messageId:item.id,text:item.text,attachments:item.attachments});
+      }
+      base.previous.push(visible);remaining-=cost;
     }
     base.previous.reverse();
   }
