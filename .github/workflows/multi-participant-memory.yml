@@ -1,7 +1,7 @@
 name: Native Multi scoped participant memory candidate
 on:
   push:
-    branches: ['work/193-multi-participant-memory-20261230']
+    branches: ['work/193-multi-participant-memory-20261230','work/203-web-release-regression-20261230']
 permissions:
   contents: read
 jobs:

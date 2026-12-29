@@ -1,7 +1,7 @@
 name: Private gallery sync and archive fence
 on:
   push:
-    branches: ['work/157-gallery-sync-archive-fence-20261229']
+    branches: ['work/157-gallery-sync-archive-fence-20261229','work/203-web-release-regression-20261230']
 permissions:
   contents: read
 jobs:

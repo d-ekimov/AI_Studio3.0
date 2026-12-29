@@ -1,7 +1,7 @@
 name: Integrated project files and context (isolated)
 on:
   push:
-    branches: ['work/156-integrated-project-files-20261229']
+    branches: ['work/156-integrated-project-files-20261229','work/203-web-release-regression-20261230']
 permissions:
   contents: read
 jobs:

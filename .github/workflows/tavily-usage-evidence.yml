@@ -1,7 +1,7 @@
 name: Tavily provider-reported usage evidence candidate
 on:
   push:
-    branches: ['work/200-tavily-reported-usage-evidence-20261230']
+    branches: ['work/200-tavily-reported-usage-evidence-20261230','work/203-web-release-regression-20261230']
 permissions:
   contents: read
 jobs:
