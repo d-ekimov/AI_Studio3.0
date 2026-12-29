@@ -111,7 +111,7 @@ END $f$;
 REVOKE ALL ON FUNCTION public.ai_shared_project_file_prepare_v1(uuid,uuid,uuid,uuid,bigint,text,text,bigint,boolean) FROM PUBLIC,anon,authenticated,service_role;
 -- Do not grant execution until upload verification, cleanup, and deletion recovery are implemented and tested.
 -- Service-only upload lifecycle, bound to verified session and exact Storage metadata.
-CREATE FUNCTION public.ai_shared_project_file_claim_v1(p_owner uuid,p_session uuid,p_aal text,p_file uuid,p_claim uuid) RETURNS jsonb
+CREATE FUNCTION public.ai_shared_project_file_claim_v1(p_owner uuid,p_session uuid,p_aal text,p_project uuid,p_file uuid,p_claim uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;ready boolean;BEGIN
  PERFORM ravdic_shared_route_private.assert_service_claim_owner(p_owner,p_session,p_aal);
@@ -119,7 +119,7 @@ DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;ready boolean;BEGIN
  IF NOT ready OR NOT ravdic_shared_route_private.project_file_bucket_ready() OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
  IF p_file IS NULL OR p_claim IS NULL THEN RETURN jsonb_build_object('state','invalid');END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(p_owner::text,318));
- SELECT * INTO f FROM ravdic_shared_route_private.project_files WHERE user_id=p_owner AND id=p_file AND session_id=p_session FOR UPDATE;
+ SELECT * INTO f FROM ravdic_shared_route_private.project_files WHERE user_id=p_owner AND project_id=p_project AND id=p_file AND session_id=p_session FOR UPDATE;
  IF NOT FOUND THEN RETURN jsonb_build_object('state','not_found');END IF;
  IF f.state<>'prepared' THEN RETURN jsonb_build_object('state',f.state);END IF;
  IF EXISTS(SELECT 1 FROM storage.objects WHERE bucket_id='chat-attachments' AND name=f.object_key) THEN RETURN jsonb_build_object('state','cleanup_pending');END IF;
@@ -196,7 +196,7 @@ DECLARE u uuid;rev bigint;data jsonb;pending jsonb;sid uuid;BEGIN
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'mime',mime,'bytes',bytes,'state',state,'canCommit',state='verified' AND session_id=sid) ORDER BY created_at,id),'[]'::jsonb) INTO pending FROM ravdic_shared_route_private.project_files WHERE user_id=u AND project_id=p_project AND state<>'active';
  RETURN jsonb_build_object('state','ready','projectId',p_project,'revision',rev,'files',data,'pending',pending);
 END $f$;
-REVOKE ALL ON FUNCTION public.ai_shared_project_file_claim_v1(uuid,uuid,text,uuid,uuid),public.ai_shared_project_file_verify_v1(uuid,uuid,text,uuid,uuid,uuid,text,text),public.ai_shared_project_file_commit_v1(uuid,uuid,uuid,bigint,uuid,boolean),public.ai_shared_project_files_read_v1(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+REVOKE ALL ON FUNCTION public.ai_shared_project_file_claim_v1(uuid,uuid,text,uuid,uuid,uuid),public.ai_shared_project_file_verify_v1(uuid,uuid,text,uuid,uuid,uuid,text,text),public.ai_shared_project_file_commit_v1(uuid,uuid,uuid,bigint,uuid,boolean),public.ai_shared_project_files_read_v1(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
 -- Intentionally no GRANT before worker, deletion, recovery and test completion.
 
 -- Explicit delete intent. A still-claimed upload must reconcile; never erase an uncertain object.
@@ -227,7 +227,7 @@ DECLARE u uuid;rev bigint;d bytea;f ravdic_shared_route_private.project_files%RO
  RETURN jsonb_build_object('state','deleting','fileId',p_file,'mutationId',p_mutation,'appliedRevision',rev+1,'revision',rev+1);
 END $f$;
 
-CREATE FUNCTION public.ai_shared_project_file_cleanup_claim_v1(p_owner uuid,p_session uuid,p_aal text,p_file uuid,p_claim uuid) RETURNS jsonb
+CREATE FUNCTION public.ai_shared_project_file_cleanup_claim_v1(p_owner uuid,p_session uuid,p_aal text,p_project uuid,p_file uuid,p_claim uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;ready boolean;BEGIN
  PERFORM ravdic_shared_route_private.assert_service_claim_owner(p_owner,p_session,p_aal);
@@ -235,7 +235,7 @@ DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;ready boolean;BEGIN
  IF NOT ready OR NOT ravdic_shared_route_private.project_file_bucket_ready() OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
  IF p_file IS NULL OR p_claim IS NULL THEN RETURN jsonb_build_object('state','invalid');END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(p_owner::text,318));
- SELECT * INTO f FROM ravdic_shared_route_private.project_files WHERE user_id=p_owner AND id=p_file FOR UPDATE;
+ SELECT * INTO f FROM ravdic_shared_route_private.project_files WHERE user_id=p_owner AND project_id=p_project AND id=p_file FOR UPDATE;
  IF NOT FOUND THEN RETURN jsonb_build_object('state','not_found');END IF;
  IF f.state<>'deleting' THEN RETURN jsonb_build_object('state',f.state);END IF;
  -- Unknown object at an unverified path cannot be deleted blindly. Reconcile first.
@@ -261,7 +261,7 @@ DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;ready boolean;BEGIN
  DELETE FROM ravdic_shared_route_private.project_files WHERE id=f.id;
  RETURN jsonb_build_object('state','deleted','fileId',p_file);
 END $f$;
-REVOKE ALL ON FUNCTION public.ai_shared_project_file_delete_prepare_v1(uuid,uuid,uuid,bigint,uuid,boolean),public.ai_shared_project_file_cleanup_claim_v1(uuid,uuid,text,uuid,uuid),public.ai_shared_project_file_cleanup_finish_v1(uuid,uuid,text,uuid,uuid,boolean) FROM PUBLIC,anon,authenticated,service_role;
+REVOKE ALL ON FUNCTION public.ai_shared_project_file_delete_prepare_v1(uuid,uuid,uuid,bigint,uuid,boolean),public.ai_shared_project_file_cleanup_claim_v1(uuid,uuid,text,uuid,uuid,uuid),public.ai_shared_project_file_cleanup_finish_v1(uuid,uuid,text,uuid,uuid,boolean) FROM PUBLIC,anon,authenticated,service_role;
 -- Future worker must verify claim and exact frozen Storage identity before calling Storage API;
 -- no raw SQL deletion of storage.objects. An ambiguous cleanup remains pending.
 
@@ -304,16 +304,17 @@ END $f$;
 
 -- After a cleanup receipt is lost, the worker may check exact claim and path only.
 -- It may finalize verified absence; it must not automatically issue another delete.
-CREATE FUNCTION public.ai_shared_project_file_cleanup_status_v1(p_owner uuid,p_session uuid,p_aal text,p_file uuid,p_claim uuid) RETURNS jsonb
+CREATE FUNCTION public.ai_shared_project_file_cleanup_status_v1(p_owner uuid,p_session uuid,p_aal text,p_project uuid,p_file uuid,p_claim uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE f ravdic_shared_route_private.project_files%ROWTYPE;ready boolean;BEGIN
  PERFORM ravdic_shared_route_private.assert_service_claim_owner(p_owner,p_session,p_aal);
  SELECT project_files_ready AND workspace_ready INTO STRICT ready FROM ravdic_shared_route_private.control WHERE singleton FOR SHARE;
  IF NOT ready OR NOT ravdic_shared_route_private.project_file_bucket_ready() OR NOT ravdic_shared_route_private.workspace_sealed(p_owner) THEN RAISE EXCEPTION 'project files unavailable' USING ERRCODE='42501';END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended(p_owner::text,318));
- SELECT * INTO f FROM ravdic_shared_route_private.project_files WHERE user_id=p_owner AND id=p_file AND state='deleting' AND cleanup_claim_id=p_claim;
+ SELECT * INTO f FROM ravdic_shared_route_private.project_files WHERE user_id=p_owner AND project_id=p_project AND id=p_file AND state='deleting' AND cleanup_claim_id=p_claim;
  IF NOT FOUND THEN IF EXISTS(SELECT 1 FROM ravdic_shared_route_private.project_file_tombstones WHERE user_id=p_owner AND id=p_file) THEN RETURN jsonb_build_object('state','deleted','fileId',p_file);END IF;RETURN jsonb_build_object('state','not_found');END IF;
- RETURN jsonb_build_object('state','cleanup_pending','fileId',f.id,'claimId',p_claim,'objectKey',f.object_key,'storageId',f.storage_id,'storageVersion',f.storage_version);
+ IF EXISTS(SELECT 1 FROM storage.objects o WHERE o.bucket_id='chat-attachments' AND o.name=f.object_key AND (o.id IS DISTINCT FROM f.storage_id OR o.version IS DISTINCT FROM f.storage_version)) THEN RETURN jsonb_build_object('state','cleanup_pending');END IF;
+ RETURN jsonb_build_object('state','cleanup_pending','fileId',f.id,'claimId',p_claim,'objectKey',f.object_key,'storageId',f.storage_id,'storageVersion',f.storage_version,'objectPresent',EXISTS(SELECT 1 FROM storage.objects o WHERE o.bucket_id='chat-attachments' AND o.name=f.object_key));
 END $f$;
 CREATE FUNCTION public.ai_shared_project_files_capability_v1(p_expected uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
@@ -329,7 +330,7 @@ BEGIN
  patch:=anchor||E'\n IF operation=''project_delete'' AND EXISTS(SELECT 1 FROM ravdic_shared_route_private.project_files WHERE project_id=entity) THEN RETURN jsonb_build_object(''state'',''project_files_pending'',''revision'',head.revision);END IF;';
  EXECUTE replace(body,anchor,patch);
 END $guard$;
-REVOKE ALL ON FUNCTION public.ai_shared_project_file_read_binding_v1(uuid,uuid,text,uuid,uuid),public.ai_shared_project_file_fail_claim_v1(uuid,uuid,text,uuid,uuid,boolean,boolean,uuid,text),public.ai_shared_project_file_cleanup_status_v1(uuid,uuid,text,uuid,uuid),public.ai_shared_project_files_capability_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
+REVOKE ALL ON FUNCTION public.ai_shared_project_file_read_binding_v1(uuid,uuid,text,uuid,uuid),public.ai_shared_project_file_fail_claim_v1(uuid,uuid,text,uuid,uuid,boolean,boolean,uuid,text),public.ai_shared_project_file_cleanup_status_v1(uuid,uuid,text,uuid,uuid,uuid),public.ai_shared_project_files_capability_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
 
 CREATE FUNCTION public.ai_shared_project_file_observe_upload_v1(p_owner uuid,p_session uuid,p_aal text,p_file uuid,p_claim uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
