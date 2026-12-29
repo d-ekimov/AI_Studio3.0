@@ -1,0 +1,15 @@
+name: Release SQL and migration inventory (read-only Git)
+on:
+  push:
+    branches: ['work/206-release-sql-inventory-20261230']
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: node docs/web-interop-preview/release-sql-inventory.mjs 2907cfb8b0122e545883a588061440f7b12a597d
