@@ -67,6 +67,11 @@ export function createOwnerRuntime041(client,env) {
    if(!round||round.chatId!==chatId||round.branchId!==branchId)throw new MultiControlError("round_scope_mismatch",404);
    return round;
   },
+  async richCapabilities({userId,session,aal}){
+   guard(userId);const r=await rpc("multi_041_rich_capabilities_v2",{p_owner:userId,p_session:session,p_aal:aal});
+   if(r?.richHistoryVersion!==1||r?.nativeCleanupVersion!==1||typeof r.richAttachments!=="boolean")throw new MultiControlError("storage_unavailable",503);
+   return r;
+  },
   async proveHistoricalAttachment({userId,session,aal,chatId,branchId,roundId,attemptId,originMessageId,file}){
    guard(userId);return await rpc("multi_041_context_attachment_proof_v2",{p_owner:userId,p_session:session,p_aal:aal,p_chat:chatId,p_branch:branchId,p_round:roundId,p_attempt:attemptId,p_origin:originMessageId,p_path:file.path,p_name:file.name,p_mime:file.mime,p_size:file.size});
   },
