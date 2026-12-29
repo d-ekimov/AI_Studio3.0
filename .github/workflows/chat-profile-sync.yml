@@ -1,0 +1,25 @@
+name: Canonical chat profile and long memory candidate
+on:
+  push:
+    branches: ['work/177-chat-profile-sync-20261229']
+permissions:
+  contents: read
+jobs:
+  sql:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: ravdic_rich_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_rich_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: |
+          node -e "const fs=require('node:fs');for(const name of ['chat-memory-linear','chat-profile-sync']){const dir='docs/web-interop-preview/';const s=fs.readFileSync(dir+name+'-draft.sql','utf8');if(!s.endsWith('ROLLBACK;\\n')||s.match(/ROLLBACK;/g).length!==1)throw Error('draft guard');fs.writeFileSync(dir+name+'-fixture.sql',s.replace(/ROLLBACK;\\n$/,'COMMIT;\\n'));}"
+          psql -h 127.0.0.1 -U postgres -d ravdic_rich_fixture -v ON_ERROR_STOP=1 -f docs/web-interop-preview/chat-profile-sync-test.sql
+        env:
+          PGPASSWORD: local_fixture_only
