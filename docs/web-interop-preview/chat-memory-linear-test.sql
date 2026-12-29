@@ -14,8 +14,8 @@ CREATE TEMP TABLE mem_pairs AS SELECT i,gen_random_uuid() rq,gen_random_uuid() u
  CASE WHEN i=1 THEN 'Исторический ответ: маркер NEBULA 742.' ELSE 'Обычный ответ номер '||i END answer
  FROM generate_series(1,600) i;
 INSERT INTO public.ai_messages(id,chat_id,role,content,created_at,attachments,citations)
-SELECT u,'cccccccc-cccc-4ccc-8ccc-ccccccccccc1','user',question,now()-interval '1 day'+i*interval '2 second','[]','[]' FROM mem_pairs
-UNION ALL SELECT a,'cccccccc-cccc-4ccc-8ccc-ccccccccccc1','assistant',answer,now()-interval '1 day'+i*interval '2 second'+interval '1 second','[]','[]' FROM mem_pairs;
+SELECT u,'cccccccc-cccc-4ccc-8ccc-ccccccccccc1'::uuid,'user',question,now()-interval '1 day'+i*interval '2 second','[]'::jsonb,'[]'::jsonb FROM mem_pairs
+UNION ALL SELECT a,'cccccccc-cccc-4ccc-8ccc-ccccccccccc1'::uuid,'assistant',answer,now()-interval '1 day'+i*interval '2 second'+interval '1 second','[]'::jsonb,'[]'::jsonb FROM mem_pairs;
 INSERT INTO ravdic_shared_route_private.turns(user_id,request_id,chat_id,user_message_id,assistant_message_id,model,response_length,base_revision,prepared_revision,prompt_digest,context_digest,state,claim_id,response_digest,settled_revision)
 SELECT '11111111-1111-4111-8111-111111111111',rq,'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',u,a,'chatgpt','medium',i*2-1,i*2,sha256(convert_to(question,'UTF8')),sha256(convert_to('fixture','UTF8')),'settled',gen_random_uuid(),sha256(convert_to(answer,'UTF8')),i*2+1 FROM mem_pairs;
 INSERT INTO public.ai_messages(id,chat_id,role,content,created_at,attachments,citations) VALUES
