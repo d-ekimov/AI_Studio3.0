@@ -29,6 +29,10 @@
   function closeNormalGallery(){normalGallery?.close();normalGallery=null;const nav=$('#galleryNav');if(nav)nav.hidden=true;}
   async function initNormalGallery(){if(!sharedRequested||!NORMAL_GALLERY_SYNC_V2||!currentUser)return;const owner=currentUser.id;try{const [{createWebCloudGalleryPreview},{mountWebCloudGallery}]=await Promise.all([import('./cloud-gallery-preview.mjs'),import('./cloud-gallery-preview-ui.mjs')]);if(currentUser?.id!==owner)return;const api=createWebCloudGalleryPreview(supabase,{enabled:true,writeEnabled:NORMAL_GALLERY_WRITE_V2,syncV2:true,baseUrl:supabase.supabaseUrl,publishableKey:supabase.supabaseKey});const cap=await api.capability();if(currentUser?.id!==owner||!cap.enabled){api.close();return;}normalGallery=mountWebCloudGallery($('#normalCloudGallery'),api,{enabled:true,writeEnabled:cap.writeEnabled,auth:supabase.auth});if(normalGallery)$('#galleryNav').hidden=false;}catch{closeNormalGallery();}}
   let sharedSync=null,sharedMulti=null,nativeMultiState=null,sharedMultiRows=[],sharedMultiCaps=null,sharedMultiCatalog=[];
+  const CHAT_PROFILE_CANDIDATE=false,CHAT_MEMORY_CANDIDATE=false;
+  let chatSettingsModule=null,chatProfiles=null,showArchivedChats=false,chatSettingsBusy=false;
+  function clearChatSettings(){chatProfiles=null;showArchivedChats=false;chatSettingsBusy=false;$('#chatSettingsBar')?.replaceChildren();$('#chatArchiveToggle')?.remove();}
+
   const pageNames = {chat:"Чат", compare:"Несколько ИИ", multi:"Мульти-ИИ", projects:"Проекты", tasks:"Задачи", gallery:"Галерея", models:"Модели"};
     const read = (key, fallback) => {
     try {
@@ -127,7 +131,10 @@ function renderSidebarProfile(user) {
     const list = $("#historyList");
     list.innerHTML = "";
 
-    (sharedRequested?chats:chats.slice(0, 12)).forEach(c => {
+    const oldToggle=$("#chatArchiveToggle");
+    if(chatSettingsModule&&chatProfiles){let toggle=oldToggle;if(!toggle){toggle=document.createElement("button");toggle.id="chatArchiveToggle";toggle.type="button";toggle.className="outline-btn";list.before(toggle);toggle.addEventListener("click",()=>{showArchivedChats=!showArchivedChats;renderHistory();});}toggle.textContent=showArchivedChats?"Скрыть архив":"Показать архив";}else oldToggle?.remove();
+    const visible=sharedRequested&&chatSettingsModule&&chatProfiles?chatSettingsModule.historyOrder(chats,chatProfiles,showArchivedChats):sharedRequested?chats:chats.slice(0,12);
+    visible.forEach(c => {
       const row = document.createElement("div");
       row.className = "history-row";
 
@@ -136,7 +143,8 @@ function renderSidebarProfile(user) {
       openButton.className =
         "history-item" + (c.id === activeChatId ? " selected" : "");
       openButton.innerHTML = "<span>◌</span><em></em>";
-      $("em", openButton).textContent = c.title || "Новый чат";
+      const profile=chatProfiles?.get(c.id);
+      $("em", openButton).textContent = (profile?.pinned?"📌 ":"")+(c.title || "Новый чат")+(profile?.archived?" (архив)":"");
 
       openButton.addEventListener("click", async () => {
         if (chatSending) { toast("Дождись ответа."); return; }
@@ -198,7 +206,7 @@ function renderSidebarProfile(user) {
       list.appendChild(row);
     });
 
-    if (!chats.length) {
+    if (!visible.length) {
       const p = document.createElement("div");
       p.style.cssText =
         "color:#686b7e;font-size:11px;padding:8px 10px";
@@ -311,7 +319,7 @@ function renderSidebarProfile(user) {
     container.append(details);
   }
   const renderChat = () => {
-    renderProjectAttachment();
+    renderProjectAttachment();renderChatSettings();
     const c=currentChat(); const box=$("#messages");box.innerHTML="";
     $("#welcomeCard").style.display=c&&c.messages.length?"none":"flex";
     $("#suggestions").style.display=c&&c.messages.length?"none":"grid";
@@ -341,6 +349,8 @@ content.textContent=m.projectCard?.text ?? m.content ?? m.text ?? "";
       const old=before.get(r.id);return {...r,messages:old?.revision===r.revision&&old.state==='active'?old.messages:[]};
     }).sort((a,b)=>(Date.parse(b.updated_at)||0)-(Date.parse(a.updated_at)||0));
     if(activeChatId&&!chats.some(c=>c.id===activeChatId&&c.state==='active'))activeChatId=null;
+    chatProfiles=null;
+    if(CHAT_PROFILE_CANDIDATE&&chatSettingsModule){const transport=sharedSync,owner=currentUser?.id,rows=chats;try{const result=await chatSettingsModule.readChatProfiles(transport,rows);if(sharedSync===transport&&currentUser?.id===owner&&chats===rows)chatProfiles=result;}catch{}}
     renderHistory();renderChat();
   }
   async function applySharedDetail(id){
@@ -360,6 +370,56 @@ content.textContent=m.projectCard?.text ?? m.content ?? m.text ?? "";
   async function openSharedChat(id){
     if(!sharedSync){toast('Общая история недоступна.');return;}
     chatSending=true;try{chatProject=null;chatResearch.clear();await reloadSharedHistory();if(chats.find(c=>c.id===id)?.state==='deleting'){toast('Удаление продолжается.');return;}await applySharedDetail(id);}catch{toast('Не удалось открыть актуальную переписку. Обнови список.');}finally{chatSending=false;renderChat();}
+  }
+  function renderChatSettings(){
+    if(!sharedRequested||!chatSettingsModule)return;
+    let bar=$("#chatSettingsBar");if(!bar){bar=document.createElement("div");bar.id="chatSettingsBar";bar.className="workflow-status workspace-toolbar";$("#chatForm").before(bar);}bar.replaceChildren();
+    const c=currentChat();if(!c||c.state!=="active")return;
+    const profile=chatProfiles?.get(c.id),ready=profile?.revision===c.revision;
+    const btn=(label,fn)=>{const b=document.createElement("button");b.type="button";b.className="outline-btn";b.textContent=label;b.disabled=chatSending||chatSettingsBusy;b.addEventListener("click",fn);bar.append(b);};
+    if(CHAT_PROFILE_CANDIDATE&&ready){
+      btn(profile.pinned?"Открепить":"Закрепить",()=>changeChatSetting(c,"profile","pin",!profile.pinned));
+      btn(profile.archived?"Вернуть из архива":"В архив",()=>changeChatSetting(c,"profile","archive",!profile.archived));
+      btn("Инструкции",()=>{if($("#appDialog").open)return;openDialog("Инструкции чата","Инструкции сохранены в облаке. Передача модели пока не подключена.","Сохранить",()=>changeChatSetting(c,"profile","instructions",$("#chatSystemInstructions").value),[{id:"chatSystemInstructions",label:"Системные инструкции",value:profile.systemInstructions,multiline:true,maxLength:6000}]);});
+    }
+    if(CHAT_MEMORY_CANDIDATE)btn("Память чата",()=>showChatMemory(c));
+  }
+  async function changeChatSetting(c,type,action,value){
+    if(chatSending||chatSettingsBusy||!sharedSync||!chatSettingsModule||c!==currentChat()||c.state!=="active")return false;
+    const transport=sharedSync,owner=currentUser?.id,id=c.id,live=()=>sharedSync===transport&&currentUser?.id===owner;
+    chatSettingsBusy=true;chatSending=true;renderChatSettings();let ok=false;
+    try{
+      const request=crypto.randomUUID();
+      const state=type==="profile"?await chatSettingsModule.saveChatProfile(transport,c,action,value,request):await chatSettingsModule.saveChatMemory(transport,c,action,value,request);
+      if(!live())return false;
+      ok=["saved","replayed"].includes(state);toast(ok?"Изменение сохранено на сервере.":state==="conflict"?"Чат изменился на другом устройстве. Проверь актуальные данные.":state==="turn_pending"?"Дождись завершения ответа.":"Изменение не сохранено.");
+    }catch{if(live())toast("Операция не подтверждена. Проверь данные перед повторным действием.");}
+    finally{if(live()){try{await reloadSharedHistory();if(live()&&activeChatId===id&&currentChat()?.state==="active")await applySharedDetail(id);}catch{if(live()){chatProfiles=null;renderHistory();toast("Обнови историю перед новым действием.");}}finally{if(live()){chatSending=false;chatSettingsBusy=false;renderChatSettings();}}}}
+    // Close the original input even after a conflict: never repeat an old revision automatically.
+    return true;
+  }
+  function editChatMemory(c,note=null){
+    if($("#appDialog").open||chatSending||c!==currentChat())return;
+    const kinds=chatSettingsModule.CHAT_NOTE_KINDS;
+    openDialog(note?"Изменить запись":"Новая запись памяти","Память приватная. Автоматическое резюме и платные запросы здесь не выполняются.","Сохранить",()=>changeChatSetting(c,"memory","upsert",{id:note?.id||crypto.randomUUID(),kind:$("#chatNoteKind").value,content:$("#chatNoteContent").value,pinned:$("#chatNotePinned").value==="yes"}),[
+      {id:"chatNoteKind",label:"Тип",value:note?.kind||"fact",options:Object.entries(kinds).map(([value,label])=>({value,label}))},
+      {id:"chatNoteContent",label:"Содержание (до 1000 байт)",value:note?.content||"",multiline:true,maxLength:1000},
+      {id:"chatNotePinned",label:"Закрепление",value:note?.pinned?"yes":"no",options:[{value:"no",label:"Не закреплять"},{value:"yes",label:"Закрепить"}]}]);
+  }
+  async function showChatMemory(c){
+    if(chatSending||chatSettingsBusy||!sharedSync||c!==currentChat()||$("#appDialog").open)return;
+    const transport=sharedSync,owner=currentUser?.id,revision=c.revision,dialog=$("#appDialog"),alive=()=>sharedSync===transport&&currentUser?.id===owner&&currentChat()===c&&c.revision===revision&&!chatSending;
+    try{
+      const view=await chatSettingsModule.readChatMemory(transport,c);if(!alive()||dialog.open)return;
+      if(!view){toast("Память чата ещё не включена.");return;}
+      openDialog("Память чата","Записи синхронизируются между устройствами. Контекст не активируется без проверки бюджета, истории и серверного разрешения.","Закрыть",()=>{});
+      const root=$("#dialogFields"),line=document.createElement("p");line.textContent=view.contextReady&&view.linearProven?(view.contextEnabled?"Контекст активен.":"Контекст выключен."):"Использование памяти в ответах пока недоступно.";root.append(line);
+      const add=(parent,label,fn,disabled=false)=>{const b=document.createElement("button");b.type="button";b.className="outline-btn";b.textContent=label;b.disabled=disabled;b.addEventListener("click",()=>{if(alive()&&dialog.open)fn();});parent.append(b);};
+      const closeThen=fn=>{dialog.close();fn();};
+      add(root,"Добавить запись",()=>closeThen(()=>editChatMemory(c)),view.notes.length>=100);
+      if(view.contextEnabled||view.contextReady&&view.linearProven)add(root,view.contextEnabled?"Отключить контекст":"Включить контекст",()=>{if(confirm(view.contextEnabled?"Отключить использование памяти?":"Разрешить использовать эту память в контексте будущих ответов?"))closeThen(()=>changeChatSetting(c,"memory",view.contextEnabled?"disable":"enable",null));});
+      for(const note of view.notes){const row=document.createElement("section"),title=document.createElement("strong"),body=document.createElement("p");title.textContent=(note.pinned?"📌 ":"")+chatSettingsModule.CHAT_NOTE_KINDS[note.kind];body.textContent=note.content;row.append(title,body);root.append(row);add(row,"Изменить",()=>closeThen(()=>editChatMemory(c,note)));add(row,"Удалить",()=>{if(confirm("Удалить запись памяти с сервера?"))closeThen(()=>changeChatSetting(c,"memory","delete",{id:note.id}));});}
+    }catch{if(alive())toast("Память не подтверждена сервером. Обнови чат.");}
   }
   function showUnconfirmedSharedAnswer(text){
     if(typeof text!=='string'||!text.trim())return;
@@ -1942,10 +2002,11 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     currentUser = session.user;
     renderSidebarProfile(currentUser);
     if(sharedRequested){
+      if(CHAT_PROFILE_CANDIDATE||CHAT_MEMORY_CANDIDATE)chatSettingsModule=await import('./chat-settings-client.mjs');
       const {createSharedHistoryClient}=await import('./shared-history-client.mjs');
       const {createNativeMultiClient}=await import('./shared-native-multi-client.mjs');
       const {createCanonicalWorkspaceClient}=await import('./shared-workspace-client.mjs');
-      sharedSync=await createSharedHistoryClient(supabase,{enabled:true,onInvalidate:()=>{closeNormalGallery();resetComparison(true);chatProject=null;multiProject=null;workspaceClient=null;workspaceView=null;workspaceState='refresh_required';workspacePending=false;workspaceBusy=false;projects=[];tasks=[];if($('#appDialog').open)$('#appDialog').close();renderProjects();renderTasks();chats=[];activeChatId=null;sharedMultiRows=[];sharedMultiCaps=null;sharedMultiCatalog=[];nativeMultiState=null;currentMultiChatId=null;multiSending=false;multiOpening=false;multiFiles.clear();multiFiles.lock(false);multiResearch.lock(false);$('#multiMessageInput').disabled=false;$('#multiChatForm button[type="submit"]').disabled=false;$('#multiMessages').replaceChildren();$('#multiChatList').replaceChildren();renderHistory();renderChat();renderMultiProjectAttachment();}});
+      sharedSync=await createSharedHistoryClient(supabase,{enabled:true,onInvalidate:()=>{clearChatSettings();closeNormalGallery();resetComparison(true);chatProject=null;multiProject=null;workspaceClient=null;workspaceView=null;workspaceState='refresh_required';workspacePending=false;workspaceBusy=false;projects=[];tasks=[];if($('#appDialog').open)$('#appDialog').close();renderProjects();renderTasks();chats=[];activeChatId=null;sharedMultiRows=[];sharedMultiCaps=null;sharedMultiCatalog=[];nativeMultiState=null;currentMultiChatId=null;multiSending=false;multiOpening=false;multiFiles.clear();multiFiles.lock(false);multiResearch.lock(false);$('#multiMessageInput').disabled=false;$('#multiChatForm button[type="submit"]').disabled=false;$('#multiMessages').replaceChildren();$('#multiChatList').replaceChildren();renderHistory();renderChat();renderMultiProjectAttachment();}});
       sharedMulti=createNativeMultiClient(sharedSync.nativeMulti,{transport:sharedSync,owner:currentUser.id});
       try{workspaceClient=createCanonicalWorkspaceClient(sharedSync,{owner:currentUser.id});await loadProjectsAndTasks();}catch{workspaceState='refresh_required';renderProjects();renderTasks();}
       activeChatId=null;await reloadSharedHistory();await loadLatestMultiChat();void initNormalGallery();return;
