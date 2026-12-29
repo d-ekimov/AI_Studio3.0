@@ -3,7 +3,7 @@
 import {createMemoryStore} from "./multi-memory-store.mjs";
 import {selectMemory} from "./multi-memory.mjs";
 import {participantMessages} from "./multi-plan.mjs";
-import {canonicalNativeProjectContext} from "./native-project-context.mjs";
+import {canonicalNativeProjectContext,canonicalProjectSelection,sameProjectSelection} from "./native-project-context.mjs";
 import {correctedModelMatches} from "./text-catalog.mjs";
 const safeRef=v=>typeof v==="string"&&/^[A-Za-z0-9._:/-]{1,160}$/.test(v)?v:null;
 const allowed=(env,u)=>env("GENAPI_MULTI_OWNER_DIRECT")==="true"&&(env("GENAPI_MULTI_PILOT_USER_IDS")||"").split(",").map(x=>x.trim()).includes(u);
@@ -82,13 +82,14 @@ export function createOwnerRuntime041(client,env) {
   async requiresProjectHistory({userId,chatId,branchId}){
    guard(userId);const r=await rpc("multi_041_project_history_required_v4",{p_user:userId,p_chat:chatId,p_branch:branchId});if(typeof r!=="boolean")throw new MultiControlError("storage_unavailable",503);return r;
   },
-  async createRoundProject({userId,session,aal,chatId,branchId,roundId,projectId,workspaceRevision,batch=null,mode=null,plan,confirmed}){
+  async createRoundProject({userId,session,aal,chatId,branchId,roundId,projectId,workspaceRevision,selection=null,batch=null,mode=null,plan,confirmed}){
    guard(userId);if(confirmed!==true||plan?.projectContext!==undefined||plan?.attachments!==undefined||plan?.researchMode!==undefined)throw new MultiControlError("invalid_round");
-   const result=await rpc("multi_041_create_project_v4",{p_owner:userId,p_session:session,p_aal:aal,p_chat:chatId,p_branch:branchId,p_round:roundId,p_project:projectId,p_workspace_revision:workspaceRevision,p_plan:plan,p_batch:batch,p_mode:mode,p_confirmed:true});
+   if(selection!==null)canonicalProjectSelection(selection);
+   const result=await rpc(selection===null?"multi_041_create_project_v4":"multi_041_create_project_v5",{p_owner:userId,p_session:session,p_aal:aal,p_chat:chatId,p_branch:branchId,p_round:roundId,p_project:projectId,p_workspace_revision:workspaceRevision,...(selection===null?{}:{p_selection:selection}),p_plan:plan,p_batch:batch,p_mode:mode,p_confirmed:true});
    if(!["created","replayed"].includes(result?.state)){if(["workspace_conflict","request_conflict","not_found","reference_conflict","capacity","deleting","consent_required","invalid"].includes(result?.state))throw new MultiControlError(result.state,409);throw new MultiControlError("storage_unavailable",503);}
    const round=await store.load(roundId,userId);
    if(result.roundId!==roundId||result.projectId!==projectId||result.workspaceRevision!==workspaceRevision||!round||round.userId!==userId||round.chatId!==chatId||round.branchId!==branchId||round.plan.prompt!==plan.prompt||round.plan.projectContext?.project?.id!==projectId||round.plan.projectContext?.workspaceRevision!==workspaceRevision||(mode!==null?round.plan.researchMode!==mode||typeof result.researchId!=="string":round.plan.researchMode!==undefined)||(batch!==null?!Array.isArray(round.plan.attachments)||round.plan.attachments.length<1:round.plan.attachments!==undefined))throw new MultiControlError("round_scope_mismatch",404);
-   canonicalNativeProjectContext(round.plan.projectContext);
+   canonicalNativeProjectContext(round.plan.projectContext);if(selection===null?round.plan.projectContext.version!==3:round.plan.projectContext.version!==4||!sameProjectSelection(round.plan.projectContext.selection,selection))throw new MultiControlError("round_scope_mismatch",404);
    return {...round,...(mode!==null?{researchId:result.researchId,researchStatus:result.researchStatus}:{})};
   },
   async restoreProjectMessages({userId,session,aal,chatId,branchId,before=null}){

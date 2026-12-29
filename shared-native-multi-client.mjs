@@ -1,5 +1,5 @@
 // Existing server-owned Multi controls. Closed candidate, no generic provider endpoint.
-import {canonicalNativeProjectContext} from "./shared-native-project-context.mjs";
+import {canonicalNativeProjectContext,canonicalProjectSelection,sameProjectSelection} from "./shared-native-project-context.mjs";
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const legacyMultiIds=Object.freeze({chatgpt:"gpt-6-sol",deepseek:"deepseek-v4-1-flash",gemini:"gemini-3-7-flash"});
 export const legacyMultiNames=Object.freeze({chatgpt:"ChatGPT",deepseek:"DeepSeek",gemini:"Gemini"});
@@ -56,9 +56,9 @@ export function createNativeMultiClient(post,{newId=()=>crypto.randomUUID(),tran
  function projectInput(project,confirmed){
   if(caps?.projectHistoryVersion!==1||caps.nativeProject!==true||caps.researchHistoryVersion!==1)throw Error("Проекты Мульти-ИИ пока недоступны.");
   if(confirmed!==true||!project||!UUID.test(project.id)||!Number.isSafeInteger(project.revision)||project.revision<0)throw Error("Подтвердите выбранную версию проекта.");
-  return {projectId:project.id,workspaceRevision:project.revision,confirmed:true};
+  return {projectId:project.id,workspaceRevision:project.revision,confirmed:true,...(project.selection==null?{}:{selection:canonicalProjectSelection(project.selection)})};
  }
- function exactProject(r,project){if(!r.projectContext||r.projectContext.project.id!==project.id||r.projectContext.workspaceRevision!==project.revision)throw Error("Контекст проекта не подтверждён.");return r;}
+ function exactProject(r,project){if(!r.projectContext||r.projectContext.project.id!==project.id||r.projectContext.workspaceRevision!==project.revision||(project.selection==null?r.projectContext.version!==3:r.projectContext.version!==4||!sameProjectSelection(r.projectContext.selection,project.selection)))throw Error("Контекст проекта не подтверждён.");return r;}
  async function startProject(args){
   const {chatId=newId(),branchId=newId(),roundId=newId(),prompt,participants,sequential=true,sharePreviousRounds=true,project,projectConfirmed=false,mode=null,files=[],useExisting=false,withFiles=false}=args;
   const binding=projectInput(project,projectConfirmed);[chatId,branchId,roundId].forEach(id);
@@ -111,7 +111,7 @@ export function createNativeMultiClient(post,{newId=()=>crypto.randomUUID(),tran
  }
  async function run(round,onState=()=>{}){
   if(round.interrupted||round.status!=="ready")return round;
-  const independent=round.discussionMode==="independent",project=round.projectContext===undefined?null:{id:round.projectContext.project.id,revision:round.projectContext.workspaceRevision};
+  const independent=round.discussionMode==="independent",project=round.projectContext===undefined?null:{id:round.projectContext.project.id,revision:round.projectContext.workspaceRevision,selection:round.projectContext.selection??null};
   const frozen=round.projectContext===undefined?null:JSON.stringify(round.projectContext);const ensureProject=r=>{if(project){exactProject(r,project);if(JSON.stringify(r.projectContext)!==frozen)throw Error("Контекст проекта изменился.");}return r;};
   if(round.researchMode){
    try{
