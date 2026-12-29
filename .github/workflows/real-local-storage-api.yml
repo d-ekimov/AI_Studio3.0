@@ -1,7 +1,7 @@
 name: Real local Storage API rehearsal
 on:
   push:
-    branches: ['work/088-storage-absence-proof-20261229']
+    branches: ['work/092-real-attachment-ingestion-20261229']
 permissions:
   contents: read
 jobs:
