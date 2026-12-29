@@ -1,0 +1,35 @@
+name: Shared history turn dispatch rehearsal
+on:
+  push:
+    branches: ['work/067-shared-history-turn-dispatch-20261229']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: isolated-fixture-only
+          POSTGRES_DB: ravdic_lossless_bridge_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_lossless_bridge_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Native fixture only
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d ravdic_lossless_bridge_fixture < docs/web-interop-preview/legacy-chat-envelope-v2-fixture.sql
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d ravdic_lossless_bridge_fixture < docs/web-interop-preview/shared-history-inplace-fixture.sql
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d ravdic_lossless_bridge_fixture < docs/web-interop-preview/shared-history-turn-dispatch-fixture.sql
+          bash docs/web-interop-preview/shared-history-turn-dispatch-race.sh
