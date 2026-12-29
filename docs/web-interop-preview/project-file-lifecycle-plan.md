@@ -1,6 +1,6 @@
 # Project file lifecycle — isolated design, not ready for deployment
 
-Project file data belongs to the account, not the device. Reuse the private Storage bucket without exposing object keys, service credentials or unverified file metadata to the browser. The registry draft intentionally rolls back and remains disabled. Its candidate limits are 20 MiB per object, 100 files per project and 200 MiB per owner; reconcile with product quota and existing attachment descriptors before installation. Server-side content verification is mandatory, not merely MIME/extension matching.
+Project file data belongs to the account, not the device. Reuse the private Storage bucket without exposing object keys, service credentials or unverified file metadata to the browser. The registry draft intentionally rolls back and remains disabled. Its candidate limits are 10 MiB per object (confirmed current private bucket limit), 100 files per project and 200 MiB per owner; reconcile with product quota and existing attachment descriptors before installation. Server-side content verification is mandatory, not merely MIME/extension matching.
 
 ## Required continuation
 
