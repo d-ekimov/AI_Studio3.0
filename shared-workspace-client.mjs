@@ -48,7 +48,7 @@ export function createCanonicalWorkspaceClient(transport,{owner,storage=globalTh
      if(r.mutationId!==p.mutation||r.appliedRevision!==p.revision+1||!rev(r.revision)||r.revision<r.appliedRevision)throw Error("workspace_receipt");
      accept(r,["saved","replayed"]);clear(p);return {state:r.state,view:getView(),pending:false};
     }
-    if(!["conflict","request_conflict","reference_conflict","not_found","gone","invalid","capacity","consent_required"].includes(r?.state))throw Error("workspace_response");
+    if(!["conflict","request_conflict","reference_conflict","not_found","gone","invalid","capacity","consent_required","project_files_pending"].includes(r?.state))throw Error("workspace_response");
     clear(p);try{await snapshot();}catch{}return {state:r.state,view:getView(),pending:false};
    }catch(error){
     if(error?.code==="account_changed"||error?.code==="denied")throw error;

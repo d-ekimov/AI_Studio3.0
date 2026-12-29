@@ -1489,10 +1489,20 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
       const r=await c.mutate(expected,op);if(workspaceClient!==c||currentUser?.id!==owner)return false;
       workspacePending=r.pending===true;
       if(["saved","replayed"].includes(r.state)){workspaceState="ready";workspaceResult(r.view);toast(success);return true;}
-      workspaceState=r.state==="conflict"?"refresh_required":workspacePending?"ready":"refresh_required";workspaceResult(r.view);
-      toast(r.state==="receipt_unconfirmed"?"Операция не подтверждена. Не отправляй её заново.":r.state==="conflict"?"Данные изменились на другом устройстве. Обнови и проверь черновик.":"Изменение не сохранено. Проверь данные.");return false;
+      workspaceState=r.state==="project_files_pending"?"ready":r.state==="conflict"?"refresh_required":workspacePending?"ready":"refresh_required";workspaceResult(r.view);
+      toast(r.state==="project_files_pending"?"Сначала удали файлы проекта из облачного хранилища.":r.state==="receipt_unconfirmed"?"Операция не подтверждена. Не отправляй её заново.":r.state==="conflict"?"Данные изменились на другом устройстве. Обнови и проверь черновик.":"Изменение не сохранено. Проверь данные.");return false;
     }catch{if(workspaceClient===c&&currentUser?.id===owner){workspaceState="refresh_required";try{workspacePending=c.hasPending();}catch{}toast("Сервер не подтвердил действие. Сначала обнови данные.");}return false;}
     finally{if(workspaceClient===c&&currentUser?.id===owner){workspaceBusy=false;renderProjects();renderTasks();}}
+  }
+  async function showProjectFiles(project){
+    if(!workspaceEditable()||!sharedSync||!currentUser)return;
+    const transport=sharedSync,owner=currentUser.id,token=crypto.randomUUID(),dialog=$("#appDialog");
+    try{const [{createCanonicalProjectFilesClient},{createProjectFilesPanel}]=await Promise.all([import("./shared-project-files-client.mjs"),import("./shared-project-files-ui.mjs")]);if(sharedSync!==transport||currentUser?.id!==owner||!projects.some(x=>x.id===project.id)||dialog.open)return;
+      openDialog("Файлы проекта: "+project.name,"Файлы доступны с других устройств после подтверждения сервером. В ИИ они не отправляются автоматически.","Закрыть",()=>{});
+      dialog.dataset.projectFiles=token;const root=$("#dialogFields"),alive=()=>dialog.open&&dialog.dataset.projectFiles===token&&sharedSync===transport&&currentUser?.id===owner;
+      const panel=createProjectFilesPanel({root,client:createCanonicalProjectFilesClient(transport,{owner,project:project.id}),isCurrent:alive,onRevision:async revision=>{if(alive()&&workspaceView?.revision!==revision)await loadProjectsAndTasks();}});
+      dialog.addEventListener("close",()=>{if(dialog.dataset.projectFiles===token){panel.close();delete dialog.dataset.projectFiles;}},{once:true});await panel.refresh();
+    }catch{if(sharedSync===transport&&currentUser?.id===owner)toast("Файлы проекта пока недоступны.");}
   }
   async function showProjectMemory(project){
     if(!workspaceEditable()||!sharedSync||!currentUser)return;
@@ -1597,6 +1607,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
         const add=(name,action,disabled=false)=>{const b=document.createElement("button");b.type="button";b.className="outline-btn";b.textContent=name;b.disabled=disabled;b.addEventListener("click",action);actions.append(b);};
         add("Задачи проекта",()=>{workspaceTaskFilter=p.id;go("tasks");renderTasks();});
         add("Память проекта",()=>showProjectMemory(p),!workspaceEditable());
+        add("Файлы проекта",()=>showProjectFiles(p),!workspaceEditable());
         add("Обсудить с ИИ",()=>{if(chatSending)return;newChat();void chooseChatProject(p.id);},!workspaceEditable()||chatSending);
         add("Чаты проекта",()=>showLinkedProjectChats(p),!workspaceEditable()||chatSending);
         add("Обсудить в Мульти-ИИ",()=>{if(multiSending||multiOpening)return;go("multi");void chooseMultiProject(p.id);},!workspaceEditable()||multiSending||multiOpening);
@@ -1856,7 +1867,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     );
   });
   function openDialog(title,text,confirmLabel,onConfirm,fields=[]){
-    const d=$("#appDialog");delete d.dataset.projectMemory;$("#dialogTitle").textContent=title;$("#dialogText").textContent=text;$("#dialogConfirm").textContent=confirmLabel;const box=$("#dialogFields");box.innerHTML="";
+    const d=$("#appDialog");delete d.dataset.projectMemory;delete d.dataset.projectFiles;$("#dialogTitle").textContent=title;$("#dialogText").textContent=text;$("#dialogConfirm").textContent=confirmLabel;const box=$("#dialogFields");box.innerHTML="";
     fields.forEach(f=>{const wrap=document.createElement("div");wrap.className="dialog-field";const label=document.createElement("label");label.textContent=f.label;label.htmlFor=f.id;const input=document.createElement(f.options?"select":f.multiline?"textarea":"input");input.id=f.id;if(f.options){for(const item of f.options){const opt=document.createElement("option");opt.value=item.value;opt.textContent=item.label;input.append(opt);}}else{input.placeholder=f.placeholder||"";if(f.multiline)input.rows=3;else if(f.type)input.type=f.type;if(f.maxLength)input.maxLength=f.maxLength;}if(f.value!=null)input.value=f.value;wrap.append(label,input);box.appendChild(wrap);});
         $("#dialogConfirm").onclick = async (e) => {
       e.preventDefault();
