@@ -1,0 +1,32 @@
+name: Synchronization phase B rollback-only review (no deploy)
+on:
+  push:
+    branches: ['work/212-sync-phase-b-rollback-review-20261230']
+permissions:
+  contents: read
+jobs:
+  sql:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: ravdic_phase_b_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_phase_b_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: local_fixture_only
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          dir=docs/web-interop-preview
+          node "$dir/assemble-sync-phase-b-review.mjs" > "$dir/sync-phase-b-rollback-fixture.sql"
+          node -e "const fs=require('node:fs');const p='docs/web-interop-preview/sync-phase-b-rollback-fixture.sql';const s=fs.readFileSync(p,'utf8');if(!s.endsWith('ROLLBACK;\\n')||s.match(/^ *ROLLBACK;/gm).length!==1||s.match(/^ *COMMIT;/gm))throw Error('review guard');fs.writeFileSync('docs/web-interop-preview/sync-phase-b-install-fixture.sql',s.replace(/ROLLBACK;\\n$/,'COMMIT;\\n'));"
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_b_fixture -v ON_ERROR_STOP=1 -f "$dir/sync-phase-b-base-fixture.sql"
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_b_fixture -v ON_ERROR_STOP=1 -f "$dir/sync-phase-b-rollback-fixture.sql"
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_b_fixture -v ON_ERROR_STOP=1 -f "$dir/sync-phase-b-review-test.sql"
