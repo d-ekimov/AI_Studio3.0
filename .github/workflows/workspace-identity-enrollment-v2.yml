@@ -1,0 +1,72 @@
+name: Workspace stable identity closed enrollment
+on:
+  push:
+    branches: ['work/063-workspace-identity-enroll-20261230']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: isolated-fixture-only
+          POSTGRES_DB: sync_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sync_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Establish actual v1 API shape in disposable PostgreSQL
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          for file in supabase/tests/sync-synthetic-schema.sql supabase/migrations/202611100002_research.sql supabase/tests/cloud-chat-auth-fixture.sql supabase/tests/legacy-envelope-auth-fixture.sql supabase/drafts/ai-mobile-workspace-primary-v1.sql supabase/drafts/ai-mobile-workspace-templates-v1.sql; do
+            docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d sync_fixture < "$file"
+          done
+      - name: Exact production hash must reject fixture; test transactional rollback and disabled installation
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          pg(){ docker exec -i "$PG_CONTAINER" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d sync_fixture "$@"; }
+          source=docs/web-interop-preview/workspace-identity-v2-disabled-install.sql
+          if pg < "$source" > "$RUNNER_TEMP/identity-preflight.log" 2>&1;then echo EXPECTED_METADATA_DRIFT;exit 1;fi
+          grep -q 'Workspace identity dependency drift' "$RUNNER_TEMP/identity-preflight.log"
+          [[ "$(pg -c "select to_regnamespace('ravdic_workspace_identity_private') is null")" == t ]]
+          fixture="$(pg < docs/web-interop-preview/workspace-identity-v2-metadata-preflight.sql | cut -d'|' -f1)"
+          [[ "$fixture" =~ ^[0-9a-f]{64}$ ]]
+          python3 - "$fixture" "$RUNNER_TEMP/identity-install-fixture.sql" <<'PY'
+          import pathlib,sys
+          p=pathlib.Path('docs/web-interop-preview/workspace-identity-v2-disabled-install.sql').read_text()
+          target='11fe966708166803ed71c33745e6bab325d1eb67ee2a3230a1c9ed35337bec77'
+          assert p.count(target)==1 and p.endswith('COMMIT;\n') and sys.argv[1]!=target
+          pathlib.Path(sys.argv[2]).write_text(p.replace(target,sys.argv[1]))
+          PY
+          sed '$s/^COMMIT;$/ROLLBACK;/' "$RUNNER_TEMP/identity-install-fixture.sql" | pg
+          [[ "$(pg -c "select to_regnamespace('ravdic_workspace_identity_private') is null")" == t ]]
+          pg < "$RUNNER_TEMP/identity-install-fixture.sql"
+          [[ "$(pg -c "select mode from ravdic_workspace_identity_private.control where singleton")" == disabled ]]
+          echo WORKSPACE_IDENTITY_GUARDED_DISABLED_INSTALL_PASS
+      - name: Real RPC enrollment, session and drift checks
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d sync_fixture < supabase/tests/workspace-identity-enrollment-v2.sql
+          bash docs/web-interop-preview/workspace-identity-v1-race.sh
+      - name: Exact safe disable rollback with enrolled identities retained
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d sync_fixture < docs/web-interop-preview/workspace-identity-v2-disable-rollback.sql
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d sync_fixture < supabase/tests/workspace-identity-enrollment-rollback.sql
