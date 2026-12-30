@@ -30,7 +30,7 @@ BEGIN
 END $canonical_closed_before$;
 `;
 const after=`DO $install_after$
-DECLARE f record; s oid; p oid:='postgres'::regrole; name text; n bigint; r text;
+DECLARE f record; new_schema_oid oid; new_owner_oid oid:='postgres'::regrole; name text; n bigint; api_role text;
 BEGIN
  SELECT * INTO STRICT f FROM (
 ${metadata}
@@ -38,22 +38,22 @@ ${metadata}
  IF f.protected_fingerprint<>'68245e79e18ddda820a31a5c775f4e8805cf7dd04befdc388b8181ce0fa55823'
  OR f.item_count<>4656 OR f.relation_count<>173 OR f.canonical_tables<>17 OR f.patched_targets<>4
  THEN RAISE EXCEPTION 'WORKSPACE_ONLY_INSTALL_UPSTREAM_METADATA_CHANGED';END IF;
- SELECT oid INTO STRICT s FROM pg_namespace WHERE nspname='ravdic_workspace_pilot_private' AND nspowner=p;
- IF EXISTS(SELECT FROM pg_namespace x CROSS JOIN LATERAL aclexplode(coalesce(x.nspacl,acldefault('n',x.nspowner))) a WHERE x.oid=s AND (a.grantee<>p OR a.grantor<>p))
- OR (SELECT count(*) FROM pg_class WHERE relnamespace=s AND relkind='r')<>2
- OR (SELECT count(*) FROM pg_proc WHERE pronamespace=s)<>4
- OR (SELECT count(*) FROM pg_constraint WHERE connamespace=s)<>6
- OR (SELECT count(*) FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid WHERE c.relnamespace=s AND c.relkind='r' AND a.attnum>0 AND NOT a.attisdropped)<>6
- OR EXISTS(SELECT FROM pg_policy q JOIN pg_class c ON c.oid=q.polrelid WHERE c.relnamespace=s)
- OR EXISTS(SELECT FROM pg_class c WHERE c.relnamespace=s AND c.relkind IN('r','p','v','m','S','f') AND (c.relkind<>'r' OR c.relowner<>p OR NOT c.relrowsecurity OR c.relforcerowsecurity OR c.relname NOT IN('control','pilot_accounts')))
- OR EXISTS(SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE c.relnamespace=s AND c.relkind='r' AND (a.grantee<>p OR a.grantor<>p))
- OR EXISTS(SELECT FROM pg_proc x WHERE x.pronamespace=s AND (x.proowner<>p OR NOT x.prosecdef OR x.proconfig IS DISTINCT FROM ARRAY['search_path=""']::text[] OR x.oid NOT IN('ravdic_workspace_pilot_private.pilot_applies(uuid)'::regprocedure,'ravdic_workspace_pilot_private.assert_isolated()'::regprocedure,'ravdic_workspace_pilot_private.assert_current_owner(uuid)'::regprocedure,'ravdic_workspace_pilot_private.assert_service_owner(uuid,uuid,text)'::regprocedure)))
- OR EXISTS(SELECT FROM pg_proc x CROSS JOIN LATERAL aclexplode(coalesce(x.proacl,acldefault('f',x.proowner))) a WHERE x.pronamespace=s AND (a.grantee<>p OR a.grantor<>p))
+ SELECT oid INTO STRICT new_schema_oid FROM pg_namespace WHERE nspname='ravdic_workspace_pilot_private' AND nspowner=new_owner_oid;
+ IF EXISTS(SELECT FROM pg_namespace x CROSS JOIN LATERAL aclexplode(coalesce(x.nspacl,acldefault('n',x.nspowner))) a WHERE x.oid=new_schema_oid AND (a.grantee<>new_owner_oid OR a.grantor<>new_owner_oid))
+ OR (SELECT count(*) FROM pg_class WHERE relnamespace=new_schema_oid AND relkind='r')<>2
+ OR (SELECT count(*) FROM pg_proc WHERE pronamespace=new_schema_oid)<>4
+ OR (SELECT count(*) FROM pg_constraint WHERE connamespace=new_schema_oid)<>6
+ OR (SELECT count(*) FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid WHERE c.relnamespace=new_schema_oid AND c.relkind='r' AND a.attnum>0 AND NOT a.attisdropped)<>6
+ OR EXISTS(SELECT FROM pg_policy q JOIN pg_class c ON c.oid=q.polrelid WHERE c.relnamespace=new_schema_oid)
+ OR EXISTS(SELECT FROM pg_class c WHERE c.relnamespace=new_schema_oid AND c.relkind IN('r','p','v','m','S','f') AND (c.relkind<>'r' OR c.relowner<>new_owner_oid OR NOT c.relrowsecurity OR c.relforcerowsecurity OR c.relname NOT IN('control','pilot_accounts')))
+ OR EXISTS(SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE c.relnamespace=new_schema_oid AND c.relkind='r' AND (a.grantee<>new_owner_oid OR a.grantor<>new_owner_oid))
+ OR EXISTS(SELECT FROM pg_proc x WHERE x.pronamespace=new_schema_oid AND (x.proowner<>new_owner_oid OR NOT x.prosecdef OR x.proconfig IS DISTINCT FROM ARRAY['search_path=""']::text[] OR x.oid NOT IN('ravdic_workspace_pilot_private.pilot_applies(uuid)'::regprocedure,'ravdic_workspace_pilot_private.assert_isolated()'::regprocedure,'ravdic_workspace_pilot_private.assert_current_owner(uuid)'::regprocedure,'ravdic_workspace_pilot_private.assert_service_owner(uuid,uuid,text)'::regprocedure)))
+ OR EXISTS(SELECT FROM pg_proc x CROSS JOIN LATERAL aclexplode(coalesce(x.proacl,acldefault('f',x.proowner))) a WHERE x.pronamespace=new_schema_oid AND (a.grantee<>new_owner_oid OR a.grantor<>new_owner_oid))
  OR NOT EXISTS(SELECT FROM pg_constraint c WHERE c.conrelid='ravdic_workspace_pilot_private.pilot_accounts'::regclass AND c.contype='f' AND c.confrelid='auth.users'::regclass AND c.confdeltype='c')
  THEN RAISE EXCEPTION 'WORKSPACE_ONLY_INSTALL_NEW_OBJECT_ACL_OR_SHAPE_DRIFT';END IF;
- FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
-  IF has_schema_privilege(r,s,'USAGE,CREATE') OR EXISTS(SELECT FROM pg_class c WHERE c.relnamespace=s AND c.relkind='r' AND has_table_privilege(r,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))
-  OR EXISTS(SELECT FROM pg_proc x WHERE x.pronamespace=s AND has_function_privilege(r,x.oid,'EXECUTE'))
+ FOREACH api_role IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+  IF has_schema_privilege(api_role,new_schema_oid,'USAGE,CREATE') OR EXISTS(SELECT FROM pg_class c WHERE c.relnamespace=new_schema_oid AND c.relkind='r' AND has_table_privilege(api_role,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))
+  OR EXISTS(SELECT FROM pg_proc x WHERE x.pronamespace=new_schema_oid AND has_function_privilege(api_role,x.oid,'EXECUTE'))
   THEN RAISE EXCEPTION 'WORKSPACE_ONLY_INSTALL_NEW_OBJECT_EXPOSED';END IF;
  END LOOP;
  IF (SELECT count(*) FROM ravdic_workspace_pilot_private.control)<>1 OR NOT EXISTS(SELECT FROM ravdic_workspace_pilot_private.control WHERE singleton AND mode='disabled') OR EXISTS(SELECT FROM ravdic_workspace_pilot_private.pilot_accounts)
