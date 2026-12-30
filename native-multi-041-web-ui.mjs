@@ -27,7 +27,7 @@ export function mountNativeMulti041Pilot(page,client,{enabled=false,getOwner,doc
  }
  transport=createNativeMulti041Transport(client,{enabled:true,getOwner,onInvalidate:invalidate});
  api=createNativeMultiClient(transport.post,{owner:getOwner()});
- for(const child of [...page.children])child.hidden=true;
+ for(const child of [...page.children]){child.hidden=true;child.style.display='none';}
  page.append(root);root.append(heading,note,reload,fresh,status,list,node('h3','Участники по порядку'),choices,order,prompt,send,controls,messages);
  function update(){
   reload.disabled=busy||running||controlBusy;fresh.disabled=!ready||busy||running||controlBusy||!!blocked();
