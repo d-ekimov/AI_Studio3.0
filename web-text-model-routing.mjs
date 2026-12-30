@@ -70,5 +70,5 @@ export function mountWebTextModelRouting(client,{getOwner,labels,document:doc=gl
    if(event==='SIGNED_OUT'||!session||session.user?.id!==getOwner()||event==='TOKEN_REFRESHED')invalidate();
   })?.data?.subscription;
  }
- return Object.freeze({load,authorize,invalidate,family:key=>models.find(m=>m.id===stableModelId(key))?.family??legacyFamilies[modelKey(stableModelId(key))]??null,close(){invalidate();closed=true;subscription?.unsubscribe();}});
+ return Object.freeze({load,authorize,invalidate,chooseSaved(key){const id=stableModelId(key),actual=modelKey(id);select.value=models.some(m=>m.id===id&&m.available)||(!models.length&&isLegacyTextModel(key))?actual:'';onSelection();},family:key=>models.find(m=>m.id===stableModelId(key))?.family??legacyFamilies[modelKey(stableModelId(key))]??null,close(){invalidate();closed=true;subscription?.unsubscribe();}});
 }
