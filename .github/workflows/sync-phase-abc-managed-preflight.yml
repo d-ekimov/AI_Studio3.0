@@ -1,0 +1,35 @@
+name: Canonical Phase ABC managed-role preflight
+on:
+  push:
+    branches: ['work/215-canonical-managed-preflight-20261230']
+permissions:
+  contents: read
+jobs:
+  sql:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: ravdic_phase_c_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ravdic_phase_c_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: local_fixture_only
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          dir=docs/web-interop-preview
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f "$dir/sync-phase-c-base-fixture.sql"
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -At -v ON_ERROR_STOP=1 -f "$dir/sync-phase-abc-managed-preflight.sql" > /tmp/managed-review
+          grep -q 'STOP_DEPENDENCY_DRIFT$' /tmp/managed-review
+          echo ABC_PRODUCTION_METADATA_GUARD_REFUSES_FIXTURE_PASS
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f "$dir/sync-phase-abc-managed-role-test.sql"
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -At -v ON_ERROR_STOP=1 -f "$dir/sync-phase-abc-managed-preflight.sql" > /tmp/managed-review-after
+          cmp /tmp/managed-review /tmp/managed-review-after
+          echo ABC_MANAGED_ROLE_REVIEW_ROLLBACK_METADATA_IDENTICAL_PASS
