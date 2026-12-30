@@ -42,6 +42,8 @@
   let chats = [];
   let activeChatId = null;
   let currentUser = null;
+  let textRouting = null;
+  const isLegacyTextModel=key=>['chatgpt','deepseek','gemini','gpt-6-sol','deepseek-v4-1-flash','gemini-3-7-flash'].includes(key);
 
   // Проекты и задачи загружаются из Supabase
   let tasks = [];
@@ -133,6 +135,7 @@ function renderSidebarProfile(user) {
         if (chatSending) { toast("Дождись ответа."); return; }
         chatResearch.clear();
         activeChatId = c.id;
+        if(c.model&&!isLegacyTextModel(c.model)) textRouting?.chooseSaved(c.model);
         renderChat();
         renderHistory();
         go("chat");
@@ -214,34 +217,38 @@ content.textContent=m.content ?? m.text ?? "";
   const persistChats=()=>{renderHistory();};
 const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;}chatResearch.clear();activeChatId=null;renderChat();renderHistory();go("chat");$("#messageInput").focus();};
   $("#newChat").addEventListener("click",newChat);
-  $("#modelSelect").addEventListener("change", () => {
-  const val = $("#modelSelect").value;
-  $("#activeModelName").textContent = modelName();
-
-  const icon = $(".model-select-wrap .provider-icon", $("#page-chat"));
-
-  if (val === "deepseek") {
-    icon.innerHTML = '<img src="./images/logos/deepseek.jpeg" alt="DeepSeek">';
-    icon.classList.remove("openai");
-    icon.classList.add("deepseek");
-} else if (val === "gemini") {
-  icon.innerHTML = '<img src="./images/logos/gemini.png" alt="Google Gemini">';
-  icon.classList.remove("deepseek");
-  icon.classList.add("openai");
-  } else if (val === "future") {
-    icon.textContent = "✧";
-    icon.classList.remove("deepseek");
-    icon.classList.add("openai");
-  } else {
-    icon.innerHTML = '<img src="./images/logos/gpt.jpeg" alt="ChatGPT">';
-    icon.classList.remove("deepseek");
-    icon.classList.add("openai");
+  function updateModelVisual(notify=false) {
+    const val=$("#modelSelect").value,family=textRouting?.family(val)||({chatgpt:"openai",deepseek:"deepseek",gemini:"gemini"})[val];
+    $("#activeModelName").textContent=modelName();
+    const icon=$(".model-select-wrap .provider-icon",$("#page-chat"));
+    icon.classList.remove("openai","deepseek","gemini","grok");
+    icon.classList.add(family==="deepseek"?"deepseek":"openai");
+    if(family==="deepseek")icon.innerHTML='<img src="./images/logos/deepseek.jpeg" alt="DeepSeek">';
+    else if(family==="gemini")icon.innerHTML='<img src="./images/logos/gemini.png" alt="Gemini">';
+    else if(family==="openai")icon.innerHTML='<img src="./images/logos/gpt.jpeg" alt="GPT">';
+    else icon.textContent=family==="grok"?"✧":"";
+    const plain=!!val&&!isLegacyTextModel(val),notice=$("#chatModelCompatibility");
+    if(notice){notice.hidden=!plain;notice.textContent=plain?"Только текст: файлы и интернет-поиск недоступны для этой модели. Для них выбери совместимую модель.":"";}
+    if(!chatSending){
+      const attach=$("#attachButton"),research=$("#chatResearchMode");
+      if(attach)attach.disabled=plain;
+      // Do not silently discard an existing research choice. Let the user
+      // turn it off, while all unsupported sends remain blocked.
+      if(research)research.disabled=plain&&chatResearch.mode()==="off";
+    }
+    if(notify&&val)toast("Выбрана модель: "+modelName());
   }
-
-  toast("Выбрана модель: " + modelName());
-});
+  $("#modelSelect").addEventListener("change",()=>updateModelVisual(true));
+  $("#chatResearchMode")?.addEventListener("change",()=>updateModelVisual(false));
+  async function authorizeNewTextRoute(selected,{research=false,attachments=false}={}){
+    if(isLegacyTextModel(selected))return null;
+    if(!textRouting)throw Error("Каталог не подтверждён. Обнови каталог в разделе «Модели».");
+    return await textRouting.authorize(selected,{research,attachments});
+  }
   async function finishChatAnswer(c,selected,researchId,answerRequestId){
-    const reply=await genapi.chat(selected,c.messages,{researchId,answerRequestId});
+    const bounded=window.AIStudioGenAPI.context(c.messages);
+    const route=await authorizeNewTextRoute(selected,{research:!!researchId,attachments:bounded.some(m=>m.attachments?.length)});
+    const reply=await genapi.chat(selected,c.messages,{researchId,answerRequestId,...(route?{expectedModelId:route.id,expectedOwner:route.owner}:{})});
     const saved={id:crypto.randomUUID(),role:"assistant",content:reply.content,...(researchId?{research_job_id:researchId,citations:reply.citations||[]}:{} )};
     c.messages.push({...saved,model:modelLabels[selected]});if(activeChatId===c.id)renderChat();
     const {error:messageError}=await supabase.from("ai_messages").insert({chat_id:c.id,...saved});
@@ -250,7 +257,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     if(error)toast("Сообщения сохранены, но дата чата не обновлена.");persistChats();
   }
   async function resumeChatResearch(c,message,newAnswer=false){
-    if(chatSending)return;chatSending=true;chatResearch.lock(true);chatFiles.lock(true);
+    if(chatSending)return;if(!isLegacyTextModel(c.model||$("#modelSelect").value)){toast("Эта модель не поддерживает интернет-поиск. Выбери совместимую модель.");return;}chatSending=true;chatResearch.lock(true);chatFiles.lock(true);
     const button=$("#chatForm button[type='submit']"),input=$("#messageInput");button.disabled=true;input.disabled=true;
     try{await chatResearch.resume(message.research_job_id);await finishChatAnswer(c,c.model||$("#modelSelect").value,message.research_job_id,newAnswer?crypto.randomUUID():message.id);}
     catch(error){toast(error.message);}finally{chatSending=false;chatResearch.lock(false);chatFiles.lock(false);button.disabled=false;input.disabled=false;renderChat();}
@@ -264,12 +271,16 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     if(chatResearch.mode()!=="off"&&text.length>500){toast("Для интернет-поиска сократи запрос до 500 символов.");return;}
     if (!currentUser) { toast("Войди в аккаунт."); window.location.href = "auth.html"; return; }
     const selected = $("#modelSelect").value;
+    if(!selected){toast("Выбери текстовую модель.");return;}
+    if(!isLegacyTextModel(selected)&&(requestedFiles||chatResearch.mode()!=="off")){toast("Эта модель пока поддерживает только текст без файлов и поиска.");return;}
     const button = $("#chatForm button[type='submit']");
     const input = $("#messageInput");
     chatSending = true; button.disabled = true; input.disabled = true;
     chatFiles.lock(true);
     chatResearch.lock(true);
     try {
+      const existingContext=window.AIStudioGenAPI.context([...(currentChat()?.messages||[]),{role:"user",content:text}]);
+      await authorizeNewTextRoute(selected,{research:chatResearch.mode()!=="off",attachments:requestedFiles||existingContext.some(m=>m.attachments?.length)});
       await chatFiles.ready();
       if (requestedFiles && !chatFiles.count()) throw new Error("Не удалось подготовить вложения. Выбери файлы снова.");
       let c = currentChat();
@@ -296,7 +307,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
       await finishChatAnswer(c,selected,researchId,userMessage.id);
       input.value = ""; input.style.height = "auto";
     } catch (error) { toast(error.message || "Не удалось получить ответ GenAPI."); }
-    finally { chatSending = false; chatFiles.lock(false); chatResearch.lock(false); button.disabled = false; input.disabled = false; input.focus();renderChat(); }
+    finally { chatSending = false; chatFiles.lock(false); chatResearch.lock(false); button.disabled = false; input.disabled = false; input.focus();updateModelVisual(false);renderChat(); }
   };
   $("#chatForm").addEventListener("submit",e=>{e.preventDefault();sendMessage($("#messageInput").value);});
   $("#messageInput").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendMessage(e.target.value);}});
@@ -1327,7 +1338,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
   }
 
   $$(".provider-detail").forEach(b=>b.addEventListener("click",()=>openDialog(b.dataset.provider,"Запросы выполняются через GenAPI. Доступ проверяется сервером; использование расходует баланс владельца GenAPI.","Понятно",()=>{})));
-  $("#futureProvider").addEventListener("click",()=>toast("Новые провайдеры добавим отдельными модулями."));
+
   $("#themeToggle").addEventListener("click",()=>{document.body.classList.toggle("light-theme");save("aistudio_light",document.body.classList.contains("light-theme"));});
   if(read("aistudio_light",false))document.body.classList.add("light-theme");
   $("#compactToggle").addEventListener("change",e=>{document.body.classList.toggle("compact-mode",e.target.checked);save("aistudio_compact",e.target.checked);});
@@ -1360,6 +1371,13 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     if (assurance.nextLevel === "aal2" && assurance.currentLevel !== "aal2") { window.location.href = "auth.html"; return; }
     currentUser = session.user;
     renderSidebarProfile(currentUser);
+    try {
+      const {mountWebTextModelRouting}=await import("./web-text-model-routing.mjs?v=20261230");
+      textRouting=mountWebTextModelRouting(supabase,{getOwner:()=>currentUser?.id,labels:modelLabels,onSelection:()=>updateModelVisual(false)});
+      await textRouting.load();
+    } catch {
+      $(".text-family-status").forEach(el=>{el.textContent="Каталог не подтверждён";});
+    }
     await loadProjectsAndTasks();
     
     await loadLatestMultiChat();
