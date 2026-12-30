@@ -40,7 +40,7 @@
       <section class="page active-page" id="page-chat">
         <div class="chat-layout">
           <div class="chat-heading"><div><div class="eyebrow"><span class="spark">✦</span> ТВОЯ AI-МАСТЕРСКАЯ</div><h1>Привет! Что будем <span>создавать?</span></h1><p>Выбирай модель, задавай вопросы и собирай идеи в одном месте.</p></div><div class="heading-badge">✳ <span>AI Studio</span></div></div>
-          <div class="model-strip"><div class="model-select-wrap"><span class="provider-icon openai">✳</span><div class="model-info"><small>ОТВЕЧАЕТ</small><strong id="activeModelName">GPT-6 Sol</strong></div><select id="modelSelect" aria-label="Выбрать модель"><option value="chatgpt">GPT-6 Sol</option><option value="deepseek">DeepSeek V4.1 Flash</option><option value="gemini">Gemini 3.7 Flash</option></select><span class="chevron">⌄</span></div><span class="demo-note"><i></i> Через GenAPI</span></div>
+          <div class="model-strip"><div class="model-select-wrap"><span class="provider-icon openai">✳</span><div class="model-info"><small>ОТВЕЧАЕТ</small><strong id="activeModelName">GPT-6 Sol</strong></div><select id="modelSelect" aria-label="Выбрать модель"><option value="chatgpt">GPT-6 Sol</option><option value="deepseek">DeepSeek V4.1 Flash</option><option value="gemini">Gemini 3.7 Flash</option></select><span class="chevron">⌄</span></div><span class="demo-note"><i></i> Через GenAPI</span></div><p id="chatModelCompatibility" role="status" hidden></p>
           <div class="welcome-card" id="welcomeCard"><div class="welcome-orb">✳</div><div><h2>Начнём с идеи?</h2><p>Напиши сообщение или выбери подсказку ниже — покажем, как будет выглядеть работа с ИИ.</p></div></div>
           <div class="messages" id="messages" aria-live="polite"></div>
           <div class="suggestions" id="suggestions">
@@ -205,11 +205,13 @@
       <section class="page" id="page-models">
         <div class="page-header"><div class="eyebrow">ЕДИНОЕ ПОДКЛЮЧЕНИЕ</div><h1>Модели <span>и провайдеры.</span></h1><p>Выбирай модели GenAPI. Доступ и секретный ключ проверяются серверной функцией Supabase.</p></div>
         <div class="provider-list">
-          <article class="provider-card"><div class="provider-icon openai">✳</div><div class="provider-main"><div class="provider-title"><h3>OpenAI / ChatGPT</h3><span class="state-label genapi-connect-state">Проверка сервера…</span></div><p>Чат, генерация идей, помощь с кодом и текстами.</p><small>Через GenAPI · ключ хранится в Supabase</small></div><button class="outline-btn provider-detail" data-provider="OpenAI / ChatGPT">Подробнее</button></article>
-          <article class="provider-card"><div class="provider-icon deepseek">◈</div><div class="provider-main"><div class="provider-title"><h3>DeepSeek</h3><span class="state-label genapi-connect-state">Проверка сервера…</span></div><p>Альтернативная модель для рассуждений и программирования.</p><small>Через GenAPI · ключ хранится в Supabase</small></div><button class="outline-btn provider-detail" data-provider="DeepSeek">Подробнее</button></article>
-          <article class="provider-card"><div class="provider-icon future-icon"><img src="./images/logos/gemini.png" alt="Google Gemini"></div><div class="provider-main"><div class="provider-title"><h3>Google Gemini</h3><span class="state-label genapi-connect-state">Проверка сервера…</span></div><p>Универсальный ИИ от Google для текстов, анализа, идей и программирования.</p><small>Через GenAPI · ключ хранится в Supabase</small></div><button class="outline-btn provider-detail" data-provider="Google Gemini">Подробнее</button></article>
-          <article class="provider-card"><div class="provider-icon future-icon">✧</div><div class="provider-main"><div class="provider-title"><h3>Другие модели</h3><span class="state-label planned">В планах</span></div><p>Добавим новых провайдеров через отдельные адаптеры, не ломая интерфейс.</p><small>Архитектура расширяется по мере необходимости</small></div><button class="outline-btn" id="futureProvider">В планах</button></article>
+          <article class="provider-card" data-text-family="openai"><div class="provider-icon openai">✳</div><div class="provider-main"><div class="provider-title"><h3>GPT</h3><span class="state-label text-family-status">Проверка каталога…</span></div><p>Чат, генерация идей, помощь с кодом и текстами.</p><small>Через GenAPI · ключ хранится в Supabase</small></div><button class="outline-btn provider-detail" data-provider="GPT">Подробнее</button></article>
+          <article class="provider-card" data-text-family="deepseek"><div class="provider-icon deepseek">◈</div><div class="provider-main"><div class="provider-title"><h3>DeepSeek</h3><span class="state-label text-family-status">Проверка каталога…</span></div><p>Модели для рассуждений и программирования.</p><small>Через GenAPI · ключ хранится в Supabase</small></div><button class="outline-btn provider-detail" data-provider="DeepSeek">Подробнее</button></article>
+          <article class="provider-card" data-text-family="gemini"><div class="provider-icon future-icon"><img src="./images/logos/gemini.png" alt="Gemini"></div><div class="provider-main"><div class="provider-title"><h3>Gemini</h3><span class="state-label text-family-status">Проверка каталога…</span></div><p>Текст, анализ, идеи и программирование.</p><small>Через GenAPI · ключ хранится в Supabase</small></div><button class="outline-btn provider-detail" data-provider="Gemini">Подробнее</button></article>
+          <article class="provider-card" data-text-family="grok"><div class="provider-icon future-icon" aria-hidden="true">✧</div><div class="provider-main"><div class="provider-title"><h3>Grok</h3><span class="state-label text-family-status">Проверка каталога…</span></div><p>Диалог, анализ и работа с текстом.</p><small>Через GenAPI · ключ хранится в Supabase</small></div><button class="outline-btn provider-detail" data-provider="Grok">Подробнее</button></article>
         </div>
+        <button class="outline-btn" type="button" id="refreshTextCatalog">Обновить каталог</button>
+        <p>Выбор доступных версий находится в Чате. Новые текстовые маршруты пока работают без файлов и интернет-поиска; Сравнение и Мульти-ИИ используют прежний совместимый набор.</p>
         <div class="media-tools-heading"><div class="eyebrow">ТВОРЧЕСКИЕ ИНСТРУМЕНТЫ</div><h2>Фото, видео <span>и аудио.</span></h2><p>Три дополнительных сервиса для творческих задач.</p></div>
         <div class="media-models" id="mediaModels">
           <article class="media-model-card" data-media-model="image">
@@ -259,11 +261,11 @@
   <div class="toast" id="toast" role="status"></div>
   <dialog id="appDialog"><form method="dialog" class="dialog-form"><button class="dialog-close" aria-label="Закрыть">×</button><div class="eyebrow" id="dialogEyebrow">AI STUDIO</div><h2 id="dialogTitle">Заголовок</h2><p id="dialogText">Текст</p><div id="dialogFields"></div><div class="dialog-actions"><button class="outline-btn" value="cancel">Отмена</button><button class="primary-btn" id="dialogConfirm" value="default">Продолжить</button></div></form></dialog>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="genapi-client.js"></script>
+<script src="genapi-client.js?v=text-model-catalog-20261230"></script>
 <script src="ai-workflows.js"></script>
 <script src="chat-attachments.js"></script>
 <script src="research-client.js?v=research-v1"></script>
-<script src="app.js?v=research-v1"></script>
+<script src="app.js?v=text-model-catalog-20261230"></script>
 <script src="genapi-media.js"></script>
 <script src="enhancements.js"></script>
 </body>

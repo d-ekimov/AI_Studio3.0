@@ -1,0 +1,31 @@
+name: Web text catalog parity exact live-route fixture
+on:
+  push:
+    branches: ['work/218-web-text-model-catalog-parity-20261230']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          git diff --exit-code 2907cfb8b0122e545883a588061440f7b12a597d HEAD -- genapi-media.js supabase/functions
+          node --check app.js && node --check genapi-client.js && node --check web-text-model-routing.mjs
+          npm ci
+          npm test
+      - run: |
+          set -euo pipefail
+          node tests/dev-server.mjs > /tmp/model-browser-server.log 2>&1 &
+          server=$!
+          google-chrome --headless=new --no-sandbox --disable-dev-shm-usage --disable-background-networking --disable-default-apps --remote-debugging-port=9223 --user-data-dir=/tmp/ravdic-catalog-chrome about:blank > /tmp/model-browser-chrome.log 2>&1 &
+          browser=$!
+          trap 'kill "$server" "$browser" 2>/dev/null || true' EXIT
+          node tests/web-text-model-catalog-browser.mjs
