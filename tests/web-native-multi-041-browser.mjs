@@ -13,8 +13,10 @@ try{
  await call('Page.navigate',{url:'http://127.0.0.1:4173/__mock__/index.html'});
  await pause(async()=>await evaluate('document.querySelector("#modelSelect")?.options.length===16'));
  assert.equal(await evaluate('document.querySelector(\'[data-page="multi"]\').click(); !document.querySelector("#nativeMulti041Pilot")&&document.querySelector("#multiChatForm").getClientRects().length>0'),true);
+ console.log('NATIVE_MULTI_DEFAULT_OFF_BROWSER_SHELL_PASS');
  await call('Page.navigate',{url:'http://127.0.0.1:4173/__mock_native__/index.html'});
  await pause(async()=>await evaluate('document.querySelectorAll("#nativeMulti041Models input").length===15&&!!window.__nativeMultiFixture'));
+ console.log('NATIVE_MULTI_FIXTURE_GATE_AND_CATALOG_LOADED');
  const expression='('+ (async function(ids){
   const q=s=>document.querySelector(s),f=window.__nativeMultiFixture,qAll=s=>[...document.querySelectorAll(s)];globalThis.confirm=()=>true;
   const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,30));}throw Error('UI timeout '+q('#nativeMulti041Pilot')?.textContent?.slice(0,250));};
