@@ -1395,7 +1395,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     
     if(NATIVE_MULTI_041_WEB_ENABLED){
       try{const {mountNativeMulti041Pilot}=await import("./native-multi-041-web-ui.mjs?v=20261230");nativeMultiPilot=mountNativeMulti041Pilot($("#page-multi"),supabase,{enabled:true,getOwner:()=>currentUser?.id});}
-      catch{const page=$("#page-multi");for(const child of [...page.children])child.hidden=true;const notice=document.createElement("p");notice.textContent="Закрытый серверный Мульти-ИИ недоступен. Старый маршрут не запускается вместо него.";page.append(notice);}
+      catch{const page=$("#page-multi");for(const child of [...page.children]){child.hidden=true;child.style.display='none';}const notice=document.createElement("p");notice.textContent="Закрытый серверный Мульти-ИИ недоступен. Старый маршрут не запускается вместо него.";page.append(notice);}
     }else await loadLatestMultiChat();
     
     const { data: chatRows, error: chatError } = await supabase
