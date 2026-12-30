@@ -1389,7 +1389,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
       textRouting=mountWebTextModelRouting(supabase,{getOwner:()=>currentUser?.id,labels:modelLabels,onSelection:()=>updateModelVisual(false)});
       await textRouting.load();
     } catch {
-      $(".text-family-status").forEach(el=>{el.textContent="Каталог не подтверждён";});
+      document.querySelectorAll(".text-family-status").forEach(el=>{el.textContent="Каталог не подтверждён";});
     }
     await loadProjectsAndTasks();
     
