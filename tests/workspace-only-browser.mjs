@@ -13,7 +13,7 @@ await wait(()=>evaluate("window.__workspaceFixture?.tableCalls.includes('ai_chat
 await call("Network.setCookie",{name:"workspace-fixture",value:"enabled",url:page});await call("Page.navigate",{url:page});
 await wait(()=>evaluate("document.querySelector('#workspaceProjectsStatus')?.textContent.includes('версия 0')&&window.__workspaceFixture?.tableCalls.includes('ai_chats')"));
 const result=await evaluate("("+ (async function(){
-const q=s=>document.querySelector(s),f=window.__workspaceFixture,until=async fn=>{for(let i=0;i<120;i++){if(fn())return;await new Promise(r=>setTimeout(r,50));}throw Error("UI state timeout");};
+const q=s=>document.querySelector(s),f=window.__workspaceFixture,until=async fn=>{for(let i=0;i<120;i++){if(fn())return;await new Promise(r=>setTimeout(r,50));}throw Error("UI state timeout "+JSON.stringify({rpc:f.rpcCalls.map(x=>[x.name,x.arg.p_op?.action,x.arg.p_op?.patch]),tasks:f.payload.tasks,taskStatus:q("#workspaceTasksStatus")?.textContent,taskList:q("#taskList")?.textContent,taskCheck:q(".task-check")?.disabled,toast:q("#toast")?.textContent}));};
 const clickText=(root,text)=>[...q(root).querySelectorAll("button")].find(b=>b.textContent===text).click();
 const fill=(id,val)=>{q(id).value=val;};
 const save=()=>q("#dialogConfirm").click();
@@ -21,7 +21,7 @@ q('[data-page="projects"]').click();await until(()=>!q("#addProject").disabled);
 const p=f.payload.projects[0].id;
 clickText("#projectGrid","Добавить задачу");fill("#workspaceTaskTitle","Task fixture");save();await until(()=>f.payload.tasks.length===1&&!q("#appDialog").open);
 if(f.payload.tasks[0].projectId!==p)throw Error("project binding");
-q('[data-page="tasks"]').click();await until(()=>q(".task-check")&&!q(".task-check").disabled);q(".task-check").click();await until(()=>f.payload.tasks[0].done===true&&!q(".task-check").disabled);
+q('[data-page="tasks"]').click();await until(()=>q(".task-check")&&!q(".task-check").disabled);q(".task-check").checked=true;q(".task-check").dispatchEvent(new Event("change",{bubbles:true}));await until(()=>f.payload.tasks[0].done===true&&!q(".task-check").disabled);
 clickText("#taskList","Изменить");fill("#workspaceTaskProject","");fill("#workspaceTaskTitle","Moved task");save();await until(()=>f.payload.tasks[0].projectId===null&&!q("#appDialog").open);
 clickText("#taskList","Удалить");await until(()=>f.payload.tasks.length===0);
 q('[data-page="projects"]').click();await until(()=>!q("#addProject").disabled);clickText("#projectGrid","Удалить");await until(()=>f.payload.projects.length===0);
