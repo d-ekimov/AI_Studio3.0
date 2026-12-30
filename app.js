@@ -43,6 +43,9 @@
   let activeChatId = null;
   let currentUser = null;
   let textRouting = null;
+  // Closed build candidate: never enabled by URL, local storage or a web response.
+  const NATIVE_MULTI_041_WEB_ENABLED=false;
+  let nativeMultiPilot=null;
   const isLegacyTextModel=key=>['chatgpt','deepseek','gemini','gpt-6-sol','deepseek-v4-1-flash','gemini-3-7-flash'].includes(key);
 
   // Проекты и задачи загружаются из Supabase
@@ -515,6 +518,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
 
   // Сохраняем одно сообщение в Supabase
   async function saveMultiMessage(chatId, role, speaker, content, modelKey = null, files = [], metadata = {}) {
+    if(NATIVE_MULTI_041_WEB_ENABLED)throw Error('Старый маршрут Мульти-ИИ отключён в закрытой проверке.');
     const { error } = await supabase
       .from("multi_ai_messages")
       .insert({
@@ -534,6 +538,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
 
   // Создаём диалог при первом сообщении
   async function createMultiChat(prompt, models, sequential) {
+    if(NATIVE_MULTI_041_WEB_ENABLED)throw Error('Старый маршрут Мульти-ИИ отключён в закрытой проверке.');
     if (!currentUser) {
       throw new Error("Пользователь не авторизован.");
     }
@@ -565,6 +570,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
 
   // Обновляем настройки и дату диалога
   async function updateMultiChat(models, sequential) {
+    if(NATIVE_MULTI_041_WEB_ENABLED)throw Error('Старый маршрут Мульти-ИИ отключён в закрытой проверке.');
     if (!currentMultiChatId) return;
 
     const { error } = await supabase
@@ -585,6 +591,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
 
     // Загружаем список диалогов Мульти-ИИ
   async function loadMultiChatList() {
+    if(NATIVE_MULTI_041_WEB_ENABLED)return;
     if (!currentUser) return;
 
     const list = $("#multiChatList");
@@ -682,6 +689,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
 
   // Открываем выбранный диалог
   async function openMultiChat(chatId) {
+    if(NATIVE_MULTI_041_WEB_ENABLED)return;
     if (multiOpening) return;
     if (multiSending || multiOpening) { toast("Дождись завершения текущего действия."); return; }
     if (!currentUser) return;
@@ -769,6 +777,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
 
   // Загружаем список и последний диалог
   async function loadLatestMultiChat() {
+    if(NATIVE_MULTI_041_WEB_ENABLED)return;
     if (!currentUser) return;
 
     await loadMultiChatList();
@@ -795,6 +804,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
   
   // Удаляем все диалоги Мульти-ИИ текущего пользователя
   $("#deleteAllMultiChatsBtn").addEventListener("click", async () => {
+    if(NATIVE_MULTI_041_WEB_ENABLED)return;
     if (multiSending || multiOpening) { toast("Дождись завершения текущего действия."); return; }
     if (!currentUser) {
       toast("Сначала войди в аккаунт.");
@@ -841,6 +851,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
   
   // Создаём новый пустой диалог
   $("#newMultiChatBtn").addEventListener("click", () => {
+    if(NATIVE_MULTI_041_WEB_ENABLED)return;
     if (multiSending || multiOpening) { toast("Дождись завершения текущего действия."); return; }
     multiResearch.clear();
     currentMultiChatId = null;
@@ -862,6 +873,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
 
   // Generate one reply per participant; a provider failure never discards other replies.
   async function runMultiDiscussion(chatId, models, sequential, prompt, researchId = null, answerRequestId = null) {
+    if(NATIVE_MULTI_041_WEB_ENABLED)throw Error('Старый маршрут Мульти-ИИ отключён в закрытой проверке.');
     const history = multiHistoryCache.get(chatId) || [];
     const rows = new Map();
     for (const model of models) {
@@ -902,6 +914,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
   }
 
   $("#multiChatForm").addEventListener("submit", async (event) => {
+    if(NATIVE_MULTI_041_WEB_ENABLED){event.preventDefault();return;}
     event.preventDefault();
     if (multiSending || multiOpening) return;
 
@@ -1380,7 +1393,10 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     }
     await loadProjectsAndTasks();
     
-    await loadLatestMultiChat();
+    if(NATIVE_MULTI_041_WEB_ENABLED){
+      try{const {mountNativeMulti041Pilot}=await import("./native-multi-041-web-ui.mjs?v=20261230");nativeMultiPilot=mountNativeMulti041Pilot($("#page-multi"),supabase,{enabled:true,getOwner:()=>currentUser?.id});}
+      catch{const page=$("#page-multi");for(const child of [...page.children])child.hidden=true;const notice=document.createElement("p");notice.textContent="Закрытый серверный Мульти-ИИ недоступен. Старый маршрут не запускается вместо него.";page.append(notice);}
+    }else await loadLatestMultiChat();
     
     const { data: chatRows, error: chatError } = await supabase
       .from("ai_chats")
