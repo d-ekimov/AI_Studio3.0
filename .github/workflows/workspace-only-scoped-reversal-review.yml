@@ -1,0 +1,162 @@
+name: Workspace-only scoped exact-source reversal review
+on:
+  push:
+    branches: ['work/227-workspace-only-scoped-reversal-review-20261230']
+permissions:
+  contents: read
+jobs:
+  sql:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fixture_root
+          POSTGRES_PASSWORD: local_fixture_only
+          POSTGRES_DB: ravdic_phase_c_fixture
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U fixture_root -d ravdic_phase_c_fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: local_fixture_only
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          dir=docs/web-interop-preview
+          psql -h 127.0.0.1 -U fixture_root -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f "$dir/sync-phase-c-base-fixture.sql"
+          psql -h 127.0.0.1 -U fixture_root -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f "$dir/sync-phase-abc-restricted-installer-fixture.sql"
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -At -v ON_ERROR_STOP=1 -f "$dir/sync-phase-abc-managed-preflight.sql" > /tmp/abc-meta
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -At -c "SELECT md5(pg_get_functiondef('public.ai_mobile_workspace_read_v1(uuid,text)'::regprocedure)),md5(pg_get_functiondef('public.ai_mobile_workspace_write_v1(uuid,text,bigint,uuid,jsonb)'::regprocedure))" > /tmp/abc-v1-hashes
+          mkdir -p review-artifact
+          node "$dir/assemble-sync-phase-abc-guarded-disabled-install.mjs" > review-artifact/ABC-guarded-disabled-install-20261230.sql
+          (cd review-artifact && sha256sum ABC-guarded-disabled-install-20261230.sql > SHA256SUMS && cat SHA256SUMS)
+          if psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f review-artifact/ABC-guarded-disabled-install-20261230.sql > /tmp/abc-drift.log 2>&1; then echo 'Real metadata guard accepted fixture'; exit 1; fi
+          grep -q 'MANAGED_REVIEW_STOP: STOP_DEPENDENCY_DRIFT' /tmp/abc-drift.log
+          echo ABC_INSTALL_EXACT_METADATA_DRIFT_STOP_PASS
+          node - <<'JS'
+          const fs=require('node:fs');let s=fs.readFileSync('review-artifact/ABC-guarded-disabled-install-20261230.sql','utf8');
+          const [fp,count,rels,funcs]=fs.readFileSync('/tmp/abc-meta','utf8').trim().split('|');
+          if(!/^[a-f0-9]{64}$/.test(fp)||!/^\d+$/.test(count)||rels!=='17'||funcs!=='7')throw Error('fixture metadata count');
+          const replace=(a,b)=>{if(s.split(a).length!==2)throw Error('fixture patch anchor drift');s=s.replace(a,b);};
+          replace('caaabd933efcf194901974b19e05fa007dd630ddd059a54502e356d75c0671bc',fp);replace('f.item_count<>402','f.item_count<>'+count);
+          const hashes=fs.readFileSync('/tmp/abc-v1-hashes','utf8').trim().split('|'),actual=['268d0edf99f8ed49d33e03920acec580','47547e89c25a23583754323489080f30'];
+          if(hashes.length!==2)throw Error('fixture hash count');
+          for(let i=0;i<2;i++){if(!/^[a-f0-9]{32}$/.test(hashes[i]))throw Error('fixture hash');replace(actual[i],hashes[i]);}
+          if(!s.endsWith('COMMIT;\n')||s.match(/^ *COMMIT;/gm).length!==1||s.match(/^ *ROLLBACK;/gm))throw Error('install guard');
+          fs.writeFileSync('/tmp/abc-fixture-commit.sql',s);
+          fs.writeFileSync('/tmp/abc-fixture-rollback.sql',s.replace(/COMMIT;\n$/,'ROLLBACK;\n'));
+          JS
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f /tmp/abc-fixture-rollback.sql
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -At -v ON_ERROR_STOP=1 -f "$dir/sync-phase-abc-managed-preflight.sql" > /tmp/abc-meta-rollback
+          cmp /tmp/abc-meta /tmp/abc-meta-rollback
+          echo ABC_RESTRICTED_INSTALL_ROLLBACK_METADATA_IDENTICAL_PASS
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f /tmp/abc-fixture-commit.sql
+          psql -h 127.0.0.1 -U fixture_root -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f "$dir/workspace-only-pilot-gate-fixture.sql"
+          mkdir -p workspace-artifact
+          node "$dir/assemble-workspace-only-guarded-disabled-install.mjs" > workspace-artifact/workspace-only-guarded-disabled-install-20261230.sql
+          (cd workspace-artifact && sha256sum workspace-only-guarded-disabled-install-20261230.sql > SHA256SUMS && cat SHA256SUMS)
+          installer=workspace-artifact/workspace-only-guarded-disabled-install-20261230.sql
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -At -c "SELECT current_user='postgres' AND NOT rolsuper FROM pg_roles WHERE rolname=current_user" | grep -q '^t$'
+          metadata() { psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -At -v ON_ERROR_STOP=1 -f "$dir/workspace-only-install-metadata.sql"; }
+          synthetic_data() { psql -h 127.0.0.1 -U fixture_root -d ravdic_phase_c_fixture -At -v ON_ERROR_STOP=1 -f "$dir/workspace-only-install-fixture-data.sql"; }
+          metadata > /tmp/workspace-meta-before
+          synthetic_data > /tmp/workspace-data-before
+          if psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f "$installer" > /tmp/workspace-exact-stop.log 2>&1; then echo 'Real production fingerprint accepted fixture'; exit 1; fi
+          grep -q 'WORKSPACE_ONLY_INSTALL_METADATA_DRIFT' /tmp/workspace-exact-stop.log
+          echo WORKSPACE_ONLY_INSTALL_REAL_FINGERPRINT_DRIFT_STOP_PASS
+          node - <<'JS'
+          const fs=require('node:fs'),cp=require('node:child_process');
+          let source=fs.readFileSync('workspace-artifact/workspace-only-guarded-disabled-install-20261230.sql','utf8');
+          const [full,protectedFp,count,relations,canonical,targets]=fs.readFileSync('/tmp/workspace-meta-before','utf8').trim().split('|');
+          if(!/^[a-f0-9]{64}$/.test(full)||!/^[a-f0-9]{64}$/.test(protectedFp)||!/^\d+$/.test(count)||!/^\d+$/.test(relations)||canonical!=='17'||targets!=='4')throw Error('fixture metadata count');
+          const replace=(a,b,n)=>{if(source.split(a).length!==n+1)throw Error('fixture anchor drift: '+a);source=source.split(a).join(b);};
+          replace('ffe84f73db5c1eaf21e004c14475fa3dd3528c32fe07360ac5cc96cfe9d76d96',full,1);
+          replace('68245e79e18ddda820a31a5c775f4e8805cf7dd04befdc388b8181ce0fa55823',protectedFp,2);
+          replace('f.item_count<>4656','f.item_count<>'+count,2);replace('f.relation_count<>173','f.relation_count<>'+relations,2);
+          const deps=[...source.matchAll(/\('([^']+)','([0-9a-f]{32})'\)/g)];
+          if(deps.length!==20)throw Error('fixture dependency count');
+          for(const [anchor,sig,original] of deps){
+            if(!/^[a-z0-9_.(), ]+$/.test(sig))throw Error('unsafe fixture signature');
+            const actual=cp.execFileSync('psql',['-h','127.0.0.1','-U','postgres','-d','ravdic_phase_c_fixture','-At','-v','ON_ERROR_STOP=1','-c',"SELECT md5(pg_get_functiondef('"+sig+"'::regprocedure))"],{encoding:'utf8'}).trim();
+            if(!/^[a-f0-9]{32}$/.test(actual))throw Error('fixture hash');
+            replace(anchor,"('"+sig+"','"+actual+"')",1);
+          }
+          if(!source.endsWith('COMMIT;\n')||source.match(/^ *COMMIT;/gm).length!==1||source.match(/^ *ROLLBACK;/gm))throw Error('installer guard');
+          fs.writeFileSync('/tmp/workspace-install-commit.sql',source);
+          fs.writeFileSync('/tmp/workspace-install-rollback.sql',source.replace(/COMMIT;\n$/,'ROLLBACK;\n'));
+          JS
+          psql -h 127.0.0.1 -U fixture_root -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -c 'CREATE TABLE public.workspace_fixture_metadata_drift_probe(id int)'
+          if psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f /tmp/workspace-install-commit.sql > /tmp/workspace-fixture-stop.log 2>&1; then echo 'Changed metadata accepted'; exit 1; fi
+          grep -q 'WORKSPACE_ONLY_INSTALL_METADATA_DRIFT' /tmp/workspace-fixture-stop.log
+          psql -h 127.0.0.1 -U fixture_root -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -c 'DROP TABLE public.workspace_fixture_metadata_drift_probe'
+          metadata > /tmp/workspace-meta-probe-removed
+          cmp /tmp/workspace-meta-before /tmp/workspace-meta-probe-removed
+          psql -h 127.0.0.1 -U fixture_root -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -c "UPDATE ravdic_shared_route_private.control SET mode='pilot'"
+          if psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f /tmp/workspace-install-commit.sql > /tmp/workspace-open-stop.log 2>&1; then echo 'Open canonical route accepted'; exit 1; fi
+          grep -q 'WORKSPACE_ONLY_GATE_SOURCE_NOT_FRESH' /tmp/workspace-open-stop.log
+          psql -h 127.0.0.1 -U fixture_root -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -c "UPDATE ravdic_shared_route_private.control SET mode='disabled'"
+          synthetic_data > /tmp/workspace-data-probe-restored
+          cmp /tmp/workspace-data-before /tmp/workspace-data-probe-restored
+          echo WORKSPACE_ONLY_INSTALL_FIXTURE_DDL_AND_OPEN_GATE_DRIFT_STOP_PASS
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f /tmp/workspace-install-rollback.sql
+          metadata > /tmp/workspace-meta-rollback
+          synthetic_data > /tmp/workspace-data-rollback
+          cmp /tmp/workspace-meta-before /tmp/workspace-meta-rollback
+          cmp /tmp/workspace-data-before /tmp/workspace-data-rollback
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -At -c "SELECT to_regnamespace('ravdic_workspace_pilot_private') IS NULL" | grep -q '^t$'
+          echo WORKSPACE_ONLY_INSTALL_RESTRICTED_ROLLBACK_METADATA_DATA_IDENTICAL_PASS
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f /tmp/workspace-install-commit.sql
+          metadata > /tmp/workspace-meta-after
+          synthetic_data > /tmp/workspace-data-after
+          cmp /tmp/workspace-data-before /tmp/workspace-data-after
+          node - <<'JS'
+          const fs=require('node:fs');
+          const before=fs.readFileSync('/tmp/workspace-meta-before','utf8').trim().split('|'),after=fs.readFileSync('/tmp/workspace-meta-after','utf8').trim().split('|');
+          if(before[0]===after[0]||before.slice(1).join('|')!==after.slice(1).join('|'))throw Error('source metadata drift beyond four bodies');
+          console.log('WORKSPACE_ONLY_INSTALL_RESTRICTED_COMMIT_OLD_METADATA_DATA_IDENTICAL_PASS',JSON.stringify({items:before[2],tables:before[3],canonical:before[4],patched:before[5]}));
+          JS
+          psql -h 127.0.0.1 -U fixture_root -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f "$dir/workspace-only-pilot-gate-test.sql"
+          synthetic_data > /tmp/workspace-data-functional-rollback
+          cmp /tmp/workspace-data-before /tmp/workspace-data-functional-rollback
+          echo WORKSPACE_ONLY_INSTALL_FUNCTIONAL_PILOT_ROLLBACK_DATA_IDENTICAL_PASS
+          node "$dir/assemble-workspace-only-scoped-reversal.mjs" > workspace-artifact/workspace-only-scoped-reversal-review.sql
+          # Original 217 definitions must produce exact real MD5 even in this disposable fixture.
+          if psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f workspace-artifact/workspace-only-scoped-reversal-review.sql > /tmp/reverse-real-stop.log 2>&1; then echo 'Real fingerprint accepted fixture'; exit 1; fi
+          grep -q 'WORKSPACE_ONLY_INSTALL_UPSTREAM_METADATA_CHANGED' /tmp/reverse-real-stop.log
+          node - <<'JS'
+          const fs=require('node:fs');let s=fs.readFileSync('workspace-artifact/workspace-only-scoped-reversal-review.sql','utf8');
+          const [full,protectedFp,count,relations,canonical,targets]=fs.readFileSync('/tmp/workspace-meta-before','utf8').trim().split('|');
+          if(canonical!=='17'||targets!=='4'||!/^[a-f0-9]{64}$/.test(full)||!/^[a-f0-9]{64}$/.test(protectedFp)||!/^\d+$/.test(count)||!/^\d+$/.test(relations))throw Error('fixture metadata');
+          const replace=(a,b,n)=>{if(s.split(a).length!==n+1)throw Error('fixture replacement drift '+a);s=s.split(a).join(b);};
+          replace('ffe84f73db5c1eaf21e004c14475fa3dd3528c32fe07360ac5cc96cfe9d76d96',full,1);
+          replace('68245e79e18ddda820a31a5c775f4e8805cf7dd04befdc388b8181ce0fa55823',protectedFp,2);
+          replace('f.item_count<>4656','f.item_count<>'+count,2);replace('f.relation_count<>173','f.relation_count<>'+relations,2);
+          if(!s.endsWith('ROLLBACK;\n')||s.match(/^ROLLBACK;/gm).length!==1)throw Error('not rollback review');
+          fs.writeFileSync('/tmp/scoped-reverse-review.sql',s);fs.writeFileSync('/tmp/scoped-reverse-commit.sql',s.replace(/ROLLBACK;\n$/,'COMMIT;\n'));
+          JS
+          psql -h 127.0.0.1 -U fixture_root -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -c "UPDATE ravdic_workspace_pilot_private.control SET mode='pilot'"
+          if psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f /tmp/scoped-reverse-commit.sql > /tmp/reverse-open-stop.log 2>&1; then echo 'Open pilot accepted'; exit 1; fi
+          grep -q 'WORKSPACE_ONLY_INSTALL_NOT_DISABLED' /tmp/reverse-open-stop.log
+          psql -h 127.0.0.1 -U fixture_root -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -c "UPDATE ravdic_workspace_pilot_private.control SET mode='disabled'"
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f /tmp/scoped-reverse-review.sql
+          metadata > /tmp/reverse-rollback-meta; cmp /tmp/workspace-meta-after /tmp/reverse-rollback-meta
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f /tmp/scoped-reverse-commit.sql
+          metadata > /tmp/reverse-final-meta; cmp /tmp/workspace-meta-before /tmp/reverse-final-meta
+          synthetic_data > /tmp/reverse-final-data; cmp /tmp/workspace-data-before /tmp/reverse-final-data
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -At -c "SELECT to_regnamespace('ravdic_workspace_pilot_private') IS NULL" | grep -q '^t@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: workspace-only-scoped-reversal-20261230
+          path: workspace-artifact/
+          retention-days: 7
+          if-no-files-found: error
+
+          echo WORKSPACE_SCOPED_REVERSAL_EXACT_REAL_HASH_AND_FIXTURE_METADATA_DATA_PASS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: workspace-only-guarded-disabled-install-20261230
+          path: workspace-artifact/
+          retention-days: 7
+          if-no-files-found: error
