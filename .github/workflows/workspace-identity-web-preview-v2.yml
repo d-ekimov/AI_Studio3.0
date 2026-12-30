@@ -1,0 +1,34 @@
+name: Stable workspace v2 actual owner preview UI
+on:
+  push:
+    branches: ['work/065-workspace-stable-web-preview-20261230']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: No v1 or backend installer changes
+        run: |
+          set -euo pipefail
+          test "$(git hash-object mobile-cloud-read-ui.mjs)" = eed80ec64f1639019e86fbdb3294e5dcd608fa3b
+          test "$(git hash-object docs/web-interop-preview/cloud-read-preview.mjs)" = 722baec615ba75fef429c9e7016f4f349c1f5155
+          test "$(git hash-object docs/web-interop-preview/workspace-identity-v2-disabled-install.sql)" = b31c83a1c39c5f4a50c7537e823f9bcfb44c2d00
+          test "$(git hash-object docs/web-interop-preview/workspace-identity-v2-mutation-disabled-install.sql)" = 2bfd43ae764cb620e52fd441e204ae1f257b9982
+          node --check owner-preview-bootstrap.mjs && node --check owner-web-pilot.mjs && node --check workspace-identity-ui-v2.mjs && node --check docs/web-interop-preview/workspace-identity-preview-v2.mjs
+      - name: Read-only legacy and v1 regression, v2 adapter
+        run: |
+          node --test docs/web-interop-preview/cloud-read-preview.test.mjs docs/web-interop-preview/cloud-edit-preview.test.mjs docs/web-interop-preview/mobile-cloud-read-ui.test.mjs docs/web-interop-preview/owner-web-pilot.test.mjs docs/web-interop-preview/legacy-envelope-reader-v2.test.mjs docs/web-interop-preview/legacy-envelope-ui-v2.test.mjs docs/web-interop-preview/owner-legacy-history-integration.test.mjs docs/web-interop-preview/workspace-identity-preview-v2.test.mjs
+      - name: Real browser actual owner preview mount, synthetic RPC transport only
+        run: |
+          set -euo pipefail
+          browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          profile="$(mktemp -d)"
+          "$browser" --headless --no-sandbox --disable-gpu --disable-background-networking --disable-component-update --remote-debugging-port=9223 --user-data-dir="$profile" about:blank >"$RUNNER_TEMP/workspace-browser.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$profile" 2>/dev/null || true' EXIT
+          node docs/web-interop-preview/workspace-identity-owner-browser.mjs
