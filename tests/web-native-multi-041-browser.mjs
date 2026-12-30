@@ -7,6 +7,7 @@ try{
  ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true});});
  let n=0;const pending=new Map();ws.addEventListener('message',({data})=>{const r=JSON.parse(data);if(r.id&&pending.has(r.id)){pending.get(r.id)(r);pending.delete(r.id);}});const call=(method,params={})=>new Promise((resolve,reject)=>{const id=++n;pending.set(id,r=>r.error?reject(Error(r.error.message)):resolve(r.result));ws.send(JSON.stringify({id,method,params}));});
  const evaluate=async(expression)=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
+ await call('Page.addScriptToEvaluateOnNewDocument',{source:'window.confirm=()=>true;'});
  await call('Network.enable');await call('Network.setBlockedURLs',{urls:['https://*','http://*supabase.co*']});
  await call('Page.navigate',{url:'http://127.0.0.1:4173/__mock__/index.html'});
  await pause(async()=>await evaluate('document.querySelector("#modelSelect")?.options.length===16'));
