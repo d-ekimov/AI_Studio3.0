@@ -31,4 +31,7 @@ jobs:
           browser=$!
           trap 'kill "$server" "$browser" 2>/dev/null || true' EXIT
           node tests/web-text-model-catalog-browser.mjs
-          node tests/web-native-multi-041-browser.mjs
+          kill "$browser" 2>/dev/null || true
+          google-chrome --headless=new --no-sandbox --disable-dev-shm-usage --disable-background-networking --disable-default-apps --remote-debugging-port=9224 --user-data-dir=/tmp/ravdic-native-multi-chrome-2 about:blank > /tmp/model-browser-chrome-2.log 2>&1 &
+          browser=$!
+          CDP_PORT=9224 node tests/web-native-multi-041-browser.mjs
