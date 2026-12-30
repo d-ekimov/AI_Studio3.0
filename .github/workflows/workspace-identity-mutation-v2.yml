@@ -1,0 +1,78 @@
+name: Workspace stable task v2 closed canonical mutation
+on:
+  push:
+    branches: ['work/064-workspace-identity-mutate-20261230']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: isolated-fixture-only
+          POSTGRES_DB: sync_fixture
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sync_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Establish actual v1 API and exact phase-one in disposable PostgreSQL
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          pg(){ docker exec -i "$PG_CONTAINER" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d sync_fixture "$@"; }
+          for file in supabase/tests/sync-synthetic-schema.sql supabase/migrations/202611100002_research.sql supabase/tests/cloud-chat-auth-fixture.sql supabase/tests/legacy-envelope-auth-fixture.sql supabase/drafts/ai-mobile-workspace-primary-v1.sql supabase/drafts/ai-mobile-workspace-templates-v1.sql; do pg < "$file"; done
+          fixture="$(pg < docs/web-interop-preview/workspace-identity-v2-metadata-preflight.sql | cut -d'|' -f1)"
+          [[ "$fixture" =~ ^[0-9a-f]{64}$ ]]
+          python3 - "$fixture" "$RUNNER_TEMP" <<'PY'
+          import pathlib,sys
+          root=pathlib.Path('docs/web-interop-preview')
+          target='11fe966708166803ed71c33745e6bab325d1eb67ee2a3230a1c9ed35337bec77'
+          for path,name in [('workspace-identity-v2-disabled-install.sql','phase1-fixture.sql'),('workspace-identity-v2-mutation-disabled-install.sql','mutation-fixture.sql')]:
+              p=(root/path).read_text()
+              assert p.count(target)==1 and p.endswith('COMMIT;\n') and sys.argv[1]!=target
+              (pathlib.Path(sys.argv[2])/name).write_text(p.replace(target,sys.argv[1]))
+          PY
+          pg < "$RUNNER_TEMP/phase1-fixture.sql"
+          [[ "$(pg -c "select mode from ravdic_workspace_identity_private.control where singleton")" == disabled ]]
+      - name: Dependency guard, independent disabled transaction and safe rollback
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          pg(){ docker exec -i "$PG_CONTAINER" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d sync_fixture "$@"; }
+          if pg < docs/web-interop-preview/workspace-identity-v2-mutation-disabled-install.sql > "$RUNNER_TEMP/mutation-preflight.log" 2>&1;then echo EXPECTED_METADATA_DRIFT;exit 1;fi
+          grep -q 'Workspace mutation dependency drift' "$RUNNER_TEMP/mutation-preflight.log"
+          pg -c "update ravdic_workspace_identity_private.control set mode='pilot'"
+          if pg < "$RUNNER_TEMP/mutation-fixture.sql" > "$RUNNER_TEMP/mutation-gate.log" 2>&1;then echo EXPECTED_PHASE_ONE_CLOSED;exit 1;fi
+          grep -q 'Phase-one must be closed' "$RUNNER_TEMP/mutation-gate.log"
+          pg -c "update ravdic_workspace_identity_private.control set mode='disabled'"
+          [[ "$(pg -c "select to_regclass('ravdic_workspace_identity_private.mutation_control') is null")" == t ]]
+          sed '$s/^COMMIT;$/ROLLBACK;/' "$RUNNER_TEMP/mutation-fixture.sql" | pg
+          [[ "$(pg -c "select to_regclass('ravdic_workspace_identity_private.mutation_control') is null")" == t ]]
+          pg < "$RUNNER_TEMP/mutation-fixture.sql"
+          [[ "$(pg -c "select mode from ravdic_workspace_identity_private.mutation_control where singleton")" == disabled ]]
+          echo WORKSPACE_V2_MUTATION_GUARDED_DISABLED_INSTALL_PASS
+      - name: Exact RPC writes through canonical v1, UUIDs, tombstones, two race cases
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d sync_fixture < supabase/tests/workspace-identity-mutation-v2.sql
+          bash docs/web-interop-preview/workspace-identity-mutation-race.sh
+      - name: Exact write-only rollback preserves v1 and phase-one
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d sync_fixture < docs/web-interop-preview/workspace-identity-v2-mutation-disable-rollback.sql
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d sync_fixture < supabase/tests/workspace-identity-mutation-rollback.sql
