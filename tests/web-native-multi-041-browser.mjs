@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 const ids=['gpt-6-sol','gpt-5-6-sol','gpt-5-6-luna','gpt-5-6-terra','gpt-4-1-mini','deepseek-v4-1-flash','deepseek-v3-2','deepseek-v3','gemini-3-7-flash','gemini-3-8-flash','gemini-2-5-flash-lite','grok-4-7','grok-4-6','grok-4','grok-4-3'];
+const cdpPort=process.env.CDP_PORT||'9223';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));const pause=async fn=>{for(let i=0;i<100;i++){try{const v=await fn();if(v)return v;}catch{}await sleep(200);}throw Error('Browser state not reached');};
 let ws;
 try{
- const target=await pause(async()=>{const r=await fetch('http://127.0.0.1:9223/json/list').then(x=>x.json());return r.find(x=>x.type==='page'&&x.webSocketDebuggerUrl);});
+ const target=await pause(async()=>{const r=await fetch('http://127.0.0.1:'+cdpPort+'/json/list').then(x=>x.json());return r.find(x=>x.type==='page'&&x.webSocketDebuggerUrl);});
  ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true});});
- let n=0;const pending=new Map();ws.addEventListener('message',({data})=>{const r=JSON.parse(data);if(r.id&&pending.has(r.id)){pending.get(r.id)(r);pending.delete(r.id);}});const call=(method,params={})=>new Promise((resolve,reject)=>{const id=++n;pending.set(id,r=>r.error?reject(Error(r.error.message)):resolve(r.result));ws.send(JSON.stringify({id,method,params}));});
+ let n=0;const pending=new Map();ws.addEventListener('message',({data})=>{const r=JSON.parse(data);if(r.id&&pending.has(r.id)){pending.get(r.id)(r);pending.delete(r.id);}});const call=(method,params={})=>new Promise((resolve,reject)=>{const id=++n,timer=setTimeout(()=>{pending.delete(id);reject(Error('CDP timeout: '+method));},40000);pending.set(id,r=>{clearTimeout(timer);r.error?reject(Error(r.error.message)):resolve(r.result);});ws.send(JSON.stringify({id,method,params}));});
  const evaluate=async(expression)=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
  await call('Page.addScriptToEvaluateOnNewDocument',{source:'window.confirm=()=>true;'});
  await call('Network.enable');await call('Network.setBlockedURLs',{urls:['https://*','http://*supabase.co*']});
