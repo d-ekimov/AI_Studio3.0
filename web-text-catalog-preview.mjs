@@ -19,12 +19,12 @@ function validate(data){
  }
  return Object.freeze(out);
 }
-export function createWebTextCatalogPreview(client,{enabled=false}={}){
+export function createWebTextCatalogPreview(client,{enabled=false,expectedOwner=null}={}){
  let epoch=0,loaded=null;
  function invalidate(){epoch++;loaded=null;}
  async function bind(){
   try{const u=await client.auth.getUser(),s=await client.auth.getSession(),m=await client.auth.mfa.getAuthenticatorAssuranceLevel(),id=u?.data?.user?.id,t=s?.data?.session?.access_token;
-   if(u?.error||s?.error||m?.error||!UUID.test(id||'')||s?.data?.session?.user?.id!==id||typeof t!=='string'||!t||!['aal1','aal2'].includes(m?.data?.currentLevel)||(m.data.nextLevel==='aal2'&&m.data.currentLevel!=='aal2'))return null;
+   if((expectedOwner!==null&&expectedOwner()!==id)||u?.error||s?.error||m?.error||!UUID.test(id||'')||s?.data?.session?.user?.id!==id||typeof t!=='string'||!t||!['aal1','aal2'].includes(m?.data?.currentLevel)||(m.data.nextLevel==='aal2'&&m.data.currentLevel!=='aal2'))return null;
    return {id,t,epoch};
   }catch{return null;}
  }
