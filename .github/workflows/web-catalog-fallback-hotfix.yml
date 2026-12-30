@@ -1,0 +1,19 @@
+name: Web catalog fallback hotfix
+on:
+  push:
+    branches: ['work/220-web-catalog-fallback-hotfix-20261230']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          npm ci
+          node --test --test-name-pattern="catalog module import failure" tests/app.test.mjs
+          npm test
