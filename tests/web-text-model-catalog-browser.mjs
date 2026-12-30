@@ -41,8 +41,9 @@ try{
   const researchBlocked=catalog.observed.length===count&&catalog.rows.ai_messages.length===before;
   q('#chatResearchMode').value='off';q('#chatResearchMode').dispatchEvent(new Event('change',{bubbles:true}));
   const dt=new DataTransfer();dt.items.add(new File(['fixture content'],'fixture.txt',{type:'text/plain'}));q('#chatFileInput').files=dt.files;q('#chatFileInput').dispatchEvent(new Event('change',{bubbles:true}));
-  await new Promise(r=>setTimeout(r,100));submit('Unsupported file should never write');await new Promise(r=>setTimeout(r,100));
+  await wait(()=>!!q('#chatAttachments button'));submit('Unsupported file should never write');await new Promise(r=>setTimeout(r,100));
   const attachmentBlocked=catalog.observed.length===count&&catalog.rows.ai_messages.length===before;
+  q('#chatAttachments button').click();await wait(()=>!q('#chatAttachments button'));
   catalog.disable('grok-4-6');q('#refreshTextCatalog').click();await wait(()=>select.querySelector('option[value="grok-4-6"]')?.disabled);
   choose('grok-4-6');submit('Unavailable should never write');await new Promise(r=>setTimeout(r,100));
   const unavailableBlocked=catalog.observed.length===count&&catalog.rows.ai_messages.length===before;
