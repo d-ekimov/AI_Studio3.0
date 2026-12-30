@@ -35,9 +35,10 @@ function appFixture({ saveFailure = false, multi = false, generate, multiSaveFai
   nodes.get("#taskFilter").value = "all";
   nodes.get("#multiAutoMode").checked = true;
   const modelInputs = [{ value: "chatgpt", checked: true }, { value: "gemini", checked: true }];
-  const rows = [], apiCalls = [], researchRequests = [];
+  const rows = [], apiCalls = [], researchRequests = [], queriedTables = [], familyStatuses = Array.from({length:4},()=>new Element());
   const user = { id: "user-a", email: "a@example.test", user_metadata: {} };
   const query = table => {
+    queriedTables.push(table);
     let op = "select", payload = null;
     const filters = [];
     const builder = {
@@ -62,7 +63,7 @@ function appFixture({ saveFailure = false, multi = false, generate, multiSaveFai
   const supabase = { from: query, storage: { from: () => ({ upload: async (path, blob) => { uploads.push({path,blob}); return uploadFailure ? {error:{message:"offline"}} : {data:{}}; }, remove: async () => ({data:[]}), list: async () => ({data:[]}), createSignedUrl: async () => ({data:{signedUrl:"https://storage.example/image.png"}}) }) }, auth: { getSession: async () => ({ data: { session: { user } } }), mfa: { getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: "aal1", nextLevel: "aal1" } }) } } };
   const document = {
     querySelector: selector => nodes.get(selector) || new Element(),
-    querySelectorAll: selector => selector.includes('input[name="multiModel"]') ? modelInputs : [],
+    querySelectorAll: selector => selector === '.text-family-status' ? familyStatuses : selector.includes('input[name="multiModel"]') ? modelInputs : [],
     createElement: tag => { const el = new Element(); el.tagName = tag; return el; }, addEventListener() {}, body: new Element(),
   };
   const names = { chatgpt: "GPT-6 Sol", gemini: "Gemini 3.7 Flash", deepseek: "DeepSeek V4.1 Flash" };
@@ -71,9 +72,17 @@ function appFixture({ saveFailure = false, multi = false, generate, multiSaveFai
   vm.runInNewContext(readFileSync(new URL("../ai-workflows.js", import.meta.url), "utf8"), sandbox);
   vm.runInNewContext(readFileSync(new URL("../chat-attachments.js", import.meta.url), "utf8"), sandbox);
   vm.runInNewContext(readFileSync(new URL("../app.js", import.meta.url), "utf8"), sandbox, { filename: "app.js" });
-  return { nodes, rows, apiCalls, resolveReply, sandbox, uploads, researchRequests };
+  return { nodes, rows, apiCalls, resolveReply, sandbox, uploads, researchRequests, queriedTables, familyStatuses };
 }
 
+test("catalog module import failure preserves legacy history initialization and marks all four families", async () => {
+  // The vm has no dynamic-import callback: the actual app enters its catalog fallback.
+  const f=appFixture(); await flush();
+  assert.ok(f.familyStatuses.every(x=>x.textContent==="Каталог не подтверждён"));
+  assert.ok(f.queriedTables.includes("ai_projects"));
+  assert.ok(f.queriedTables.includes("ai_chats"));
+  assert.equal(f.apiCalls.length,0);
+});
 test("ordinary chat locks duplicate submission and navigation during a paid call", async () => {
   const f = appFixture(); await flush();
   f.nodes.get("#messageInput").value = "Привет";
