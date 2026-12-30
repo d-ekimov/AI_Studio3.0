@@ -22,7 +22,7 @@ AS $function$
 SELECT p_user_id IS NOT NULL
 AND EXISTS(SELECT 1 FROM public.ravdic_user_roles ur JOIN public.ravdic_role_permissions rp ON rp.role_key=ur.role_key WHERE ur.user_id=p_user_id AND rp.permission_key='products.use')
 AND EXISTS(SELECT 1 FROM public.ravdic_user_products up JOIN public.ravdic_products p ON p.product_key=up.product_key WHERE up.user_id=p_user_id AND up.product_key=p_product_key AND up.access_status IN('active','early_access') AND (up.expires_at IS NULL OR up.expires_at>statement_timestamp()) AND p.status<>'archived');
-$function$
+$function$;
 
 ALTER FUNCTION public.ravdic_user_has_product_access(uuid,text) OWNER TO postgres;
 INSERT INTO public.ravdic_products VALUES('ai_studio','released');
