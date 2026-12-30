@@ -1,8 +1,11 @@
 // Fixture-only native server adapter; loaded by local dev server, never the product.
 (()=>{
  const baseCreate=window.supabase.createClient;
+ const fixtureQuery=new URLSearchParams(location.search);
+ if(fixtureQuery.has("other-owner"))window.__textCatalogFixture.changeOwner();
  const promised=import('/__mock_native__/tests/native-multi-041-fixture.mjs').then(({createNativeMulti041Fixture})=>{
   const server=createNativeMulti041Fixture(window.__textCatalogFixture.catalog);
+  if(fixtureQuery.has('cap-denied'))server.setEnabled(false);
   window.__nativeMultiFixture=server;return server;
  });
  window.supabase.createClient=(...args)=>{
