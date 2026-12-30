@@ -16,7 +16,7 @@ http.createServer(async(req,res)=>{
   if(!allowed.has(relative)&&!/^images\/(logos|podpiska)\/[\w.-]+$/.test(relative)&&relative!=="icons/icon.svg")throw new Error("not found");
   let data=await readFile(resolve(root,relative));
   if(mock&&relative==="index.html"){let html=data.toString().replace('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2','/__mock__/sdk.js').replace('<script src="enhancements.js"></script>','');if(native)html=html.replace('<script src="/__mock__/sdk.js"></script>','<script src="/__mock__/sdk.js"></script><script src="/__mock_native__/native-multi-041-sdk.js"></script>');data=Buffer.from(html);}
-  if(native&&relative==="app.js"){const body=data.toString(),anchor="const NATIVE_MULTI_041_WEB_ENABLED=false;";if(body.split(anchor).length!==2)throw Error("fixture flag drift");data=Buffer.from(body.replace(anchor,"const NATIVE_MULTI_041_WEB_ENABLED=true;"));}
+  if(native&&relative==="app.js"){const body=data.toString(),anchor="const NATIVE_MULTI_041_WEB_ENABLED=false;";if(body.split(anchor).length!==2)throw Error("fixture flag drift");const owners="const NATIVE_MULTI_041_WEB_OWNERS=Object.freeze([]);";if(body.split(owners).length!==2)throw Error("fixture owner drift");data=Buffer.from(body.replace(anchor,"const NATIVE_MULTI_041_WEB_ENABLED=true;").replace(owners,"const NATIVE_MULTI_041_WEB_OWNERS=Object.freeze([\"11111111-1111-4111-8111-111111111111\"]);"));}
   res.setHeader("Content-Type",types[extname(relative)]||"application/octet-stream");res.setHeader("Cache-Control","no-store");res.end(data);
  }catch{res.statusCode=404;res.end("Not found");}
 }).listen(4173,"127.0.0.1",()=>console.log("Local test server: http://127.0.0.1:4173/__mock__/index.html"));
