@@ -1033,7 +1033,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
   }
   async function workspaceChange(expected,op,success="Изменения сохранены."){
     const c=workspaceClient,owner=currentUser?.id;if(!workspaceEditable()||!c||!owner){toast("Сначала подтверди серверные данные.");return false;}
-    workspaceBusy=true;workspaceStatus();
+    workspaceBusy=true;renderProjects();renderTasks();
     try{
       const r=await c.mutate(expected,op);if(workspaceClient!==c||currentUser?.id!==owner)return false;
       workspacePending=r.pending===true;
@@ -1067,7 +1067,7 @@ const newChat=()=>{if(chatSending){toast("Дождись ответа.");return;
     if (!currentUser) return;
     if(workspaceRequested){
       const c=workspaceClient,owner=currentUser.id;if(!c||workspaceBusy){workspaceStatus();return;}
-      workspaceBusy=true;workspaceState=workspaceView?"refresh_required":"loading";workspaceStatus();
+      workspaceBusy=true;workspaceState=workspaceView?"refresh_required":"loading";renderProjects();renderTasks();
       try{const r=await c.load();if(workspaceClient!==c||currentUser?.id!==owner)return;workspacePending=r.pending===true;workspaceState=r.state;workspaceResult(r.view);}
       catch{if(workspaceClient===c&&currentUser?.id===owner){workspaceState="refresh_required";try{workspacePending=c.hasPending();}catch{};}}
       finally{if(workspaceClient===c&&currentUser?.id===owner){workspaceBusy=false;renderProjects();renderTasks();}}return;
