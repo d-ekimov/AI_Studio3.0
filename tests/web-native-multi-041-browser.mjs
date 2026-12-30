@@ -15,6 +15,14 @@ try{
  await pause(async()=>await evaluate('document.querySelector("#modelSelect")?.options.length===16'));
  assert.equal(await evaluate('document.querySelector(\'[data-page="multi"]\').click(); !document.querySelector("#nativeMulti041Pilot")&&document.querySelector("#multiChatForm").getClientRects().length>0'),true);
  console.log('NATIVE_MULTI_DEFAULT_OFF_BROWSER_SHELL_PASS');
+ await call('Page.navigate',{url:'http://127.0.0.1:4173/__mock_native__/index.html?other-owner=1'});
+ await pause(async()=>await evaluate('document.querySelector("#modelSelect")?.options.length===16&&!!window.__nativeMultiFixture'));
+ assert.equal(await evaluate('document.querySelector(\'[data-page="multi"]\').click(); !document.querySelector("#nativeMulti041Pilot")&&document.querySelector("#multiChatForm").getClientRects().length>0&&window.__nativeMultiFixture.calls.length===0'),true);
+ console.log('NATIVE_MULTI_NONALLOWLIST_OWNER_LEGACY_NO_NATIVE_RPC_PASS');
+ await call('Page.navigate',{url:'http://127.0.0.1:4173/__mock_native__/index.html?cap-denied=1'});
+ await pause(async()=>await evaluate('window.__nativeMultiFixture?.calls.length>0&&!!document.querySelector("#nativeMulti041Pilot")'));
+ assert.equal(await evaluate('document.querySelector("#nativeMulti041Prompt").disabled&&document.querySelector("#nativeMulti041Send").disabled&&window.__nativeMultiFixture.advances.length===0'),true);
+ console.log('NATIVE_MULTI_ALLOWLIST_SERVER_CAP_DENIED_NO_ADVANCE_PASS');
  await call('Page.navigate',{url:'http://127.0.0.1:4173/__mock_native__/index.html'});
  await pause(async()=>await evaluate('document.querySelectorAll("#nativeMulti041Models input").length===15&&!!window.__nativeMultiFixture'));
  console.log('NATIVE_MULTI_FIXTURE_GATE_AND_CATALOG_LOADED');
