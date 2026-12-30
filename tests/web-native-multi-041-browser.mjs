@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+const ids=['gpt-6-sol','gpt-5-6-sol','gpt-5-6-luna','gpt-5-6-terra','gpt-4-1-mini','deepseek-v4-1-flash','deepseek-v3-2','deepseek-v3','gemini-3-7-flash','gemini-3-8-flash','gemini-2-5-flash-lite','grok-4-7','grok-4-6','grok-4','grok-4-3'];
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));const pause=async fn=>{for(let i=0;i<100;i++){try{const v=await fn();if(v)return v;}catch{}await sleep(200);}throw Error('Browser state not reached');};
+let ws;
+try{
+ const target=await pause(async()=>{const r=await fetch('http://127.0.0.1:9223/json/list').then(x=>x.json());return r.find(x=>x.type==='page'&&x.webSocketDebuggerUrl);});
+ ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true});});
+ let n=0;const pending=new Map();ws.addEventListener('message',({data})=>{const r=JSON.parse(data);if(r.id&&pending.has(r.id)){pending.get(r.id)(r);pending.delete(r.id);}});const call=(method,params={})=>new Promise((resolve,reject)=>{const id=++n;pending.set(id,r=>r.error?reject(Error(r.error.message)):resolve(r.result));ws.send(JSON.stringify({id,method,params}));});
+ const evaluate=async(expression)=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
+ await call('Network.enable');await call('Network.setBlockedURLs',{urls:['https://*','http://*supabase.co*']});
+ await call('Page.navigate',{url:'http://127.0.0.1:4173/__mock__/index.html'});
+ await pause(async()=>await evaluate('document.querySelector("#modelSelect")?.options.length===16'));
+ assert.equal(await evaluate('document.querySelector(\'[data-page="multi"]\').click(); !document.querySelector("#nativeMulti041Pilot")&&document.querySelector("#multiChatForm").getClientRects().length>0'),true);
+ await call('Page.navigate',{url:'http://127.0.0.1:4173/__mock_native__/index.html'});
+ await pause(async()=>await evaluate('document.querySelectorAll("#nativeMulti041Models input").length===15&&!!window.__nativeMultiFixture'));
+ const expression='('+ (async function(ids){
+  const q=s=>document.querySelector(s),f=window.__nativeMultiFixture,qAll=s=>[...document.querySelectorAll(s)];globalThis.confirm=()=>true;
+  const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,30));}throw Error('UI timeout '+q('#nativeMulti041Pilot')?.textContent?.slice(0,250));};
+  const btn=text=>qAll('#nativeMulti041Pilot button').find(x=>x.textContent===text);
+  q('[data-page="multi"]').click();
+  const legacyHidden=q('#multiChatForm').getClientRects().length===0;
+  const families=qAll('#nativeMulti041Models legend').map(x=>x.textContent);
+  const keys=[...ids].reverse();for(const id of keys)q('#nativeMulti041Models input[value="'+id+'"]').click();
+  q('#nativeMulti041Prompt').value='Synthetic 15-model web round';q('#nativeMulti041Send').click();
+  await wait(()=>f.advances.length===15&&!q('#nativeMulti041Send').disabled);
+  const firstAdvances=f.advances.map(x=>({index:x.index,modelId:x.modelId})),firstMessages=qAll('#nativeMulti041Messages article').length;
+  const firstChatCount=f.chats.size,listAfterRound=qAll('#nativeMulti041ChatList .multi-chat-row').length;
+  f.setFailDelete(true);btn('Удалить').click();await wait(()=>q('#nativeMulti041Pilot [role=status]').textContent.includes('не подтверждено')&&!btn('Удалить').disabled);
+  const rejectedDeleteRetained=f.chats.size===1&&qAll('#nativeMulti041ChatList .multi-chat-row').length===1;
+  f.setFailDelete(false);btn('Удалить').click();await wait(()=>f.chats.size===0&&qAll('#nativeMulti041ChatList .multi-chat-row').length===0);
+  const confirmedDeleteCleared=qAll('#nativeMulti041Messages article').length===0;
+  for(const id of keys.slice(3))q('#nativeMulti041Models input[value="'+id+'"]').click();
+  f.loseAdvance();q('#nativeMulti041Prompt').value='Synthetic lost acknowledgement';q('#nativeMulti041Send').click();
+  await wait(()=>f.advances.length===16&&btn('Проверить состояние')&&!btn('Проверить состояние').disabled);
+  await new Promise(r=>setTimeout(r,100));const noAutomaticRepeat=f.advances.length===16&&q('#nativeMulti041Controls').textContent.includes('автоматическое продолжение отключено');
+  btn('Проверить состояние').click();await wait(()=>btn('Продолжить обсуждение')&&!btn('Продолжить обсуждение').disabled);
+  const checkNoPaid=f.advances.length===16;btn('Продолжить обсуждение').click();await wait(()=>f.advances.length===18&&!q('#nativeMulti041Send').disabled);
+  window.__textCatalogFixture.disable('grok-4-7');q('#nativeMulti041Reload').click();await wait(()=>q('#nativeMulti041Models input[value="grok-4-7"]')?.disabled&& !q('#nativeMulti041Reload').disabled);
+  const unavailableDisabled=q('#nativeMulti041Models input[value="grok-4-7"]').disabled;
+  const legacyRows=(window.__textCatalogFixture.rows.multi_ai_chats||[]).length+(window.__textCatalogFixture.rows.multi_ai_messages||[]).length;
+  window.__textCatalogFixture.changeOwner();await wait(()=>qAll('#nativeMulti041Models input').length===0&&q('#nativeMulti041Prompt').disabled);
+  return {legacyHidden,families,firstAdvances,firstMessages,firstChatCount,listAfterRound,rejectedDeleteRetained,confirmedDeleteCleared,noAutomaticRepeat,checkNoPaid,unavailableDisabled,legacyRows,accountCleared:qAll('#nativeMulti041ChatList .multi-chat-row').length===0&&qAll('#nativeMulti041Messages article').length===0};
+ }).toString()+')('+JSON.stringify(ids)+')';
+ const v=await evaluate(expression);assert.equal(v.legacyHidden,true);assert.deepEqual(v.families,['GPT','DeepSeek','Gemini','Grok']);assert.deepEqual(v.firstAdvances,[...ids].reverse().map((modelId,index)=>({modelId,index})));assert.equal(v.firstMessages,16);assert.equal(v.firstChatCount,1);assert.equal(v.listAfterRound,1);
+ assert.ok(v.rejectedDeleteRetained&&v.confirmedDeleteCleared&&v.noAutomaticRepeat&&v.checkNoPaid&&v.unavailableDisabled&&v.accountCleared);assert.equal(v.legacyRows,0);
+ console.log('WEB_REAL_BROWSER_NATIVE_MULTI_041_DEFAULT_OFF_15_MODELS_SERVER_CONFIRMATION_PASS',JSON.stringify({models:v.firstAdvances.length,history:v.firstMessages,deleteReceipt:v.rejectedDeleteRetained&&v.confirmedDeleteCleared,noAutomaticRepeat:v.noAutomaticRepeat,accountCleared:v.accountCleared,legacyRows:v.legacyRows}));
+}finally{ws?.close();}
