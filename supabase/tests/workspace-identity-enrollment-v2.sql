@@ -1,0 +1,54 @@
+-- Disposable fixture only, no production data.
+DO $guard$ BEGIN IF current_database()<>'sync_fixture' OR inet_server_addr() IS NOT NULL THEN RAISE EXCEPTION 'Disposable socket fixture required';END IF;END $guard$;
+DO $t$ BEGIN IF (SELECT mode FROM ravdic_workspace_identity_private.control)<>'disabled' OR EXISTS(SELECT 1 FROM ravdic_workspace_identity_private.pilot_accounts UNION ALL SELECT 1 FROM ravdic_workspace_identity_private.heads UNION ALL SELECT 1 FROM ravdic_workspace_identity_private.identities) OR has_table_privilege('authenticated','ravdic_workspace_identity_private.identities','SELECT,INSERT,UPDATE,DELETE') OR has_function_privilege('anon','public.ai_mobile_workspace_identity_read_v2(uuid,text)','EXECUTE') OR has_function_privilege('authenticated','ravdic_workspace_identity_private.get_or_enroll(uuid,text,boolean,bigint,uuid)','EXECUTE') THEN RAISE EXCEPTION 'Default closed/ACL';END IF;END $t$;
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
+SELECT set_config('request.jwt.claims','{"role":"authenticated","session_id":"11111111-1111-4111-8111-111111111119","aal":"aal1"}',false);
+DO $t$ DECLARE a uuid:='11111111-1111-4111-8111-111111111111'; begin
+ BEGIN PERFORM public.ai_mobile_workspace_identity_read_v2(a,'tasks'); RAISE EXCEPTION 'Disabled gate opened'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ IF public.ai_mobile_workspace_write_v1(a,'tasks',0,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1','{"names":["Same","Same","Other"],"done":[1]}')->>'status'<>'saved' THEN RAISE EXCEPTION 'v1 fixture seed';END IF;
+ IF public.ai_mobile_workspace_write_v1(a,'projects',0,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2','[{"id":"proj-1","name":"Name","description":"Description","notes":"Note","instructions":"Instructions","archived":false,"tasks":[{"name":"Same","done":false,"priority":3,"deadline":"2027-01-03"},{"name":"Same","done":true,"priority":0,"deadline":null}]},{"id":"proj-2","name":"Second","description":"","notes":"","instructions":"","archived":true,"tasks":[{"name":"Same","done":false,"priority":1,"deadline":null}]}]')->>'status'<>'saved' THEN RAISE EXCEPTION 'v1 project seed';END IF;
+END $t$;
+RESET ROLE;
+UPDATE ravdic_workspace_identity_private.control SET mode='pilot';
+INSERT INTO ravdic_workspace_identity_private.pilot_accounts VALUES('11111111-1111-4111-8111-111111111111',true,clock_timestamp()+interval '1 hour');
+SET ROLE authenticated;
+DO $t$ DECLARE a uuid:='11111111-1111-4111-8111-111111111111'; b uuid:='22222222-2222-4222-8222-222222222222';
+ mt uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1'; mp uuid:='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2'; r jsonb;r2 jsonb; p jsonb; old_p jsonb; old_t jsonb;
+BEGIN
+ old_p:=public.ai_mobile_workspace_read_v1(a,'projects');old_t:=public.ai_mobile_workspace_read_v1(a,'tasks');
+ IF public.ai_mobile_workspace_identity_read_v2(a,'tasks')->>'status'<>'not_enrolled' OR public.ai_mobile_workspace_identity_enroll_v2(a,'tasks',2,mt)->>'status'<>'conflict' OR public.ai_mobile_workspace_identity_enroll_v2(a,'tasks',1,mp)->>'status'<>'conflict' OR public.ai_mobile_workspace_identity_read_v2(a,'templates')->>'status'<>'invalid' THEN RAISE EXCEPTION 'Input/CAS guard';END IF;
+ r:=public.ai_mobile_workspace_identity_enroll_v2(a,'tasks',1,mt);
+ IF r->>'status'<>'ready' OR jsonb_array_length(r->'identities')<>3 OR (SELECT count(DISTINCT j->>'task_id') FROM jsonb_array_elements(r->'identities') j)<>3 OR r::text LIKE '%Same%' OR r::text LIKE '%Other%' OR EXISTS(SELECT 1 FROM jsonb_array_elements(r->'identities') j WHERE j->'project_id' IS DISTINCT FROM 'null'::jsonb) THEN RAISE EXCEPTION 'Stable standalone identity';END IF;
+ r2:=public.ai_mobile_workspace_identity_enroll_v2(a,'tasks',1,mt);
+ IF r<>r2 OR r<>public.ai_mobile_workspace_identity_read_v2(a,'tasks') THEN RAISE EXCEPTION 'Idempotence or device visibility';END IF;
+ p:=public.ai_mobile_workspace_identity_enroll_v2(a,'projects',1,mp);
+ IF p->>'status'<>'ready' OR jsonb_array_length(p->'identities')<>3 OR (SELECT count(DISTINCT j->>'task_id') FROM jsonb_array_elements(p->'identities') j)<>3 OR (SELECT count(*) FROM jsonb_array_elements(p->'identities') j WHERE j->>'project_id'='proj-1')<>2 OR p::text LIKE '%Description%' OR p::text LIKE '%Instructions%' OR p::text LIKE '%Same%' THEN RAISE EXCEPTION 'Stable project identity';END IF;
+ IF public.ai_mobile_workspace_read_v1(a,'projects')<>old_p OR public.ai_mobile_workspace_read_v1(a,'tasks')<>old_t THEN RAISE EXCEPTION 'v1 source changed by enrollment';END IF;
+ BEGIN PERFORM public.ai_mobile_workspace_identity_read_v2(b,'tasks');RAISE EXCEPTION 'Foreign expected account';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ BEGIN PERFORM count(*) FROM ravdic_workspace_identity_private.identities;RAISE EXCEPTION 'Direct private read';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ PERFORM set_config('request.jwt.claims','{"role":"authenticated","aal":"aal1"}',false);
+ BEGIN PERFORM public.ai_mobile_workspace_identity_read_v2(a,'projects');RAISE EXCEPTION 'Missing session';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ PERFORM set_config('request.jwt.claim.sub',b::text,false);
+ PERFORM set_config('request.jwt.claims','{"role":"authenticated","session_id":"22222222-2222-4222-8222-222222222229","aal":"aal1"}',false);
+ BEGIN PERFORM public.ai_mobile_workspace_identity_read_v2(b,'tasks');RAISE EXCEPTION 'Outsider gate bypass';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ PERFORM set_config('request.jwt.claim.sub',a::text,false);
+ PERFORM set_config('request.jwt.claims','{"role":"authenticated","session_id":"11111111-1111-4111-8111-111111111119","aal":"aal1"}',false);
+ IF public.ai_mobile_workspace_write_v1(a,'tasks',1,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3','{"names":["Same","Other"],"done":[0]}')->>'status'<>'saved' THEN RAISE EXCEPTION 'Legacy writer fixture';END IF;
+ IF public.ai_mobile_workspace_identity_read_v2(a,'tasks')->>'status'<>'legacy_conflict' OR public.ai_mobile_workspace_identity_enroll_v2(a,'tasks',2,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3')->>'status'<>'legacy_conflict' THEN RAISE EXCEPTION 'Wrong stable ID reallocation';END IF;
+ IF public.ai_mobile_workspace_identity_read_v2(a,'projects')<>p THEN RAISE EXCEPTION 'Cross-kind drift';END IF;
+END $t$;
+RESET ROLE;
+DO $t$ BEGIN IF (SELECT count(*) FROM ravdic_workspace_identity_private.heads)<>2 OR (SELECT count(*) FROM ravdic_workspace_identity_private.identities)<>6 OR (SELECT revision FROM ravdic_workspace_identity_private.heads WHERE kind='tasks')<>1 THEN RAISE EXCEPTION 'Enrollment drift wrote sidecar';END IF;END $t$;
+-- Verify expiry and live-session checks, then restore synthetic pilot so rollback has meaningful data.
+UPDATE ravdic_workspace_identity_private.pilot_accounts SET allowed_until=clock_timestamp()-interval '1 second';
+SET ROLE authenticated;
+DO $t$ BEGIN BEGIN PERFORM public.ai_mobile_workspace_identity_read_v2('11111111-1111-4111-8111-111111111111','projects'); RAISE EXCEPTION 'Expired gate opened';EXCEPTION WHEN insufficient_privilege THEN NULL;END;END $t$;
+RESET ROLE;
+UPDATE ravdic_workspace_identity_private.pilot_accounts SET allowed_until=clock_timestamp()+interval '1 hour';
+UPDATE auth.sessions SET not_after=clock_timestamp()-interval '1 second' WHERE id='11111111-1111-4111-8111-111111111119';
+SET ROLE authenticated;
+DO $t$ BEGIN BEGIN PERFORM public.ai_mobile_workspace_identity_read_v2('11111111-1111-4111-8111-111111111111','projects'); RAISE EXCEPTION 'Revoked session opened';EXCEPTION WHEN insufficient_privilege THEN NULL;END;END $t$;
+RESET ROLE;
+UPDATE auth.sessions SET not_after=NULL WHERE id='11111111-1111-4111-8111-111111111119';
+SELECT 'WORKSPACE_IDENTITY_ENROLLMENT_V2_PASS' AS result;
