@@ -1,4 +1,4 @@
-// Default-disabled read-only candidate. The matching closed RPC draft is NOT deployed.
+// Default-disabled read-only candidate. The matching read-only RPCs are installed default-disabled; activation requires separate owner approval.
 // No attachment bytes, signed URLs, write/import/delete, model calls or implicit requests.
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})$/;
@@ -24,7 +24,10 @@ export function validLegacyEnvelope(x,owner,id){
 function validList(x,after){if(!exact(x,['state','rows','next_after'])||x.state!=='ready'||!Array.isArray(x.rows)||x.rows.length>20||!x.rows.every(chat))return false;let prev=after;for(const r of x.rows){if(prev&&r.id.toLowerCase()<=prev.toLowerCase())return false;prev=r.id;}return x.next_after===null||x.rows.length===20&&x.next_after===x.rows.at(-1).id;}
 function baseOrigin(url){const u=new URL(url);if(u.protocol!=='https:'||!/^([a-z0-9]{1,64})[.]supabase[.]co$/.test(u.hostname)||u.port||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw Error('origin');return u.origin;}
 async function boundedJson(res,max=1100000){
- const coding=(res.headers.get('content-encoding')||'identity').trim().toLowerCase();if(!['identity','gzip','br','deflate'].includes(coding)||!res.body||!(res.headers.get('content-type')||'').toLowerCase().startsWith('application/json'))throw Error('format');
+ // CORS-safelisted Content-Length can be the compressed wire length even when Content-Encoding is hidden.
+ // Browser fetch yields decoded bytes. Only enforce exact length when identity encoding is explicitly visible.
+ const encoding=res.headers.get('content-encoding'),coding=encoding===null?'unknown':encoding.trim().toLowerCase();
+ if(!['unknown','identity','gzip','br','deflate'].includes(coding)||!res.body||!(res.headers.get('content-type')||'').toLowerCase().startsWith('application/json'))throw Error('format');
  const declared=res.headers.get('content-length');if(declared!==null&&(!/^\d{1,10}$/.test(declared)||Number(declared)>max+(coding==='identity'?0:65536)))throw Error('size');
  const reader=res.body.getReader(),chunks=[];let n=0;try{for(;;){const r=await reader.read();if(r.done)break;n+=r.value.length;if(n>max){await reader.cancel();throw Error('size');}chunks.push(r.value);}}finally{reader.releaseLock();}
  if(coding==='identity'&&declared!==null&&n!==Number(declared))throw Error('size');
