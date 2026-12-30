@@ -146,17 +146,11 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -v ON_ERROR_STOP=1 -f /tmp/scoped-reverse-commit.sql
           metadata > /tmp/reverse-final-meta; cmp /tmp/workspace-meta-before /tmp/reverse-final-meta
           synthetic_data > /tmp/reverse-final-data; cmp /tmp/workspace-data-before /tmp/reverse-final-data
-          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -At -c "SELECT to_regnamespace('ravdic_workspace_pilot_private') IS NULL" | grep -q '^t@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: workspace-only-scoped-reversal-20261230
-          path: workspace-artifact/
-          retention-days: 7
-          if-no-files-found: error
-
+          psql -h 127.0.0.1 -U postgres -d ravdic_phase_c_fixture -At -c "SELECT to_regnamespace('ravdic_workspace_pilot_private') IS NULL" | grep -q '^t$'
           echo WORKSPACE_SCOPED_REVERSAL_EXACT_REAL_HASH_AND_FIXTURE_METADATA_DATA_PASS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: workspace-only-guarded-disabled-install-20261230
+          name: workspace-only-scoped-reversal-20261230
           path: workspace-artifact/
           retention-days: 7
           if-no-files-found: error
