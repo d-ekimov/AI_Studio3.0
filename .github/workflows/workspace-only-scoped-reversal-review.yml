@@ -1,7 +1,7 @@
 name: Workspace-only scoped exact-source reversal review
 on:
   push:
-    branches: ['work/227-workspace-only-scoped-reversal-review-20261230']
+    branches: ['work/229-workspace-postwrite-pause-reopen-review-20261231']
 permissions:
   contents: read
 jobs:
