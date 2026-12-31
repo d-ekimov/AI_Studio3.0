@@ -1,0 +1,39 @@
+name: Combined workspace and Native Multi closed review
+on:
+  push:
+    branches: ['work/233-workspace-native-multi-combined-review-20261231']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          git diff --exit-code 845a623d795ac981e1b564faa55293950cbe2242 HEAD -- index.html genapi-client.js genapi-media.js supabase/functions web-text-model-routing.mjs
+          test "$(git hash-object shared-workspace-client.mjs)" = f0f93ef819ca4aa31a3499328e9ca4f5049283db
+          grep -Fx '  const WORKSPACE_ONLY_WEB_ENABLED=false;' app.js
+          grep -Fx '  const WORKSPACE_ONLY_WEB_OWNERS=Object.freeze([]);' app.js
+          node --check app.js && node --check workspace-only-web-transport.mjs
+          test "$(git hash-object shared-native-multi-client.mjs)" = b1f846491abd54bcc1b193df2b10bbae3662382e
+          grep -Fx '  const NATIVE_MULTI_041_WEB_ENABLED=false;' app.js
+          grep -Fx '  const NATIVE_MULTI_041_WEB_OWNERS=Object.freeze([]);' app.js
+          node --check native-multi-041-web-ui.mjs && node --check native-multi-041-web-transport.mjs
+          npm ci
+          npm test
+          node --test shared-workspace-client.test.mjs tests/workspace-only-web-transport.test.mjs tests/web-native-multi-041.test.mjs
+      - run: |
+          set -euo pipefail
+          node tests/combined-workspace-native-dev-server.mjs > /tmp/workspace-browser-server.log 2>&1 &
+          server=$!
+          google-chrome --headless=new --no-sandbox --disable-dev-shm-usage --disable-background-networking --disable-default-apps --remote-debugging-port=9223 --user-data-dir=/tmp/ravdic-workspace-chrome about:blank > /tmp/workspace-browser-chrome.log 2>&1 &
+          browser=$!
+          trap 'kill "$server" "$browser" 2>/dev/null || true' EXIT
+          timeout 180s node tests/combined-workspace-native-browser.mjs || { tail -30 /tmp/workspace-browser-server.log; tail -30 /tmp/workspace-browser-chrome.log; exit 1; }

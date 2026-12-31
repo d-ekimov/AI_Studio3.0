@@ -10,7 +10,7 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const exact=(x,keys)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const positive=x=>Number.isSafeInteger(x)&&x>0&&x<=10000000;
 const fail=state=>({state});
-function validate(data){
+export function validateWebTextCatalog(data){
  if(!exact(data,['catalogVersion','chatLengthLimits','models'])||data.catalogVersion!==1||!exact(data.chatLengthLimits,['short','medium','long'])||data.chatLengthLimits.short!==512||data.chatLengthLimits.medium!==1024||data.chatLengthLimits.long!==2048||!Array.isArray(data.models)||data.models.length!==Object.keys(expected).length)return null;
  const ids=new Set();const out=[];
  for(const m of data.models){
@@ -34,7 +34,7 @@ export function createWebTextCatalogPreview(client,{enabled=false,expectedOwner=
    if(!(await current(a)))return fail('account_changed');
    const r=await client.functions.invoke('genapi',{body:{action:'catalog'},headers:{Authorization:'Bearer '+a.t}});
    if(!(await current(a)))return fail('account_changed');if(r.error)return fail('unavailable');
-   const models=validate(r.data);if(!models)return fail('invalid_response');loaded={a,models};return {state:'ok',models,chatLengthLimits:Object.freeze({short:512,medium:1024,long:2048})};
+   const models=validateWebTextCatalog(r.data);if(!models)return fail('invalid_response');loaded={a,models};return {state:'ok',models,chatLengthLimits:Object.freeze({short:512,medium:1024,long:2048})};
   }catch{return fail('unavailable');}
  }
  async function select(ids){
