@@ -53,13 +53,42 @@ try{
   console.log('NATIVE_FIXTURE_STAGE lost acknowledgement');
   btn('Проверить состояние').click();await wait(()=>btn('Продолжить обсуждение')&&!btn('Продолжить обсуждение').disabled);
   const checkNoPaid=f.advances.length===16;btn('Продолжить обсуждение').click();await wait(()=>f.advances.length===18&&!q('#nativeMulti041Send').disabled);
+  btn('Удалить').click();await wait(()=>f.chats.size===0&&qAll('#nativeMulti041ChatList .multi-chat-row').length===0);
+  qAll('#nativeMulti041Models input:checked').slice(2).forEach(x=>x.click());
+  const recovery=[];
+  for(const fault of [null,'fail','unresolved']){
+   const base=f.advances.length,callBase=f.calls.length;
+   f.unknownAdvance();q('#nativeMulti041Prompt').value='Synthetic idle recovery '+(fault||'confirmed');q('#nativeMulti041Send').click();
+   await wait(()=>f.advances.length===base+1&&btn('Проверить состояние')&&!btn('Проверить состояние').disabled);
+   if(!btn('Удалить').disabled)throw Error('unknown delete was enabled');
+   const unknownBlocked=btn('Удалить').disabled;
+   btn('Проверить состояние').click();await wait(()=>btn('Подтвердить пропуск неизвестного ответа')&&!btn('Подтвердить пропуск неизвестного ответа').disabled);
+   btn('Подтвердить пропуск неизвестного ответа').click();await wait(()=>btn('Остановить')&&!btn('Остановить').disabled);
+   if(!btn('Удалить').disabled)throw Error('ready delete was enabled');
+   f.stopListFault(fault);const stopBase=f.calls.length;btn('Остановить').click();
+   await wait(()=>!btn('Остановить')&&!q('#nativeMulti041Reload').disabled);
+   const actions=f.calls.slice(stopBase).map(x=>x.action);
+   if(actions[0]!=='multi-stop'||!actions.includes('multi-list'))throw Error('IDLE_STOP_AUTHORITATIVE_LIST_MISSING '+JSON.stringify(actions));
+   if(fault){
+    if(!btn('Удалить').disabled)throw Error('unconfirmed list allowed delete '+fault);
+    if(!q('#nativeMulti041Pilot [role=status]').textContent.includes('список'))throw Error('missing list recovery guidance');
+    q('#nativeMulti041Reload').click();await wait(()=>!btn('Удалить').disabled&&!q('#nativeMulti041Reload').disabled);
+   }else if(btn('Удалить').disabled)throw Error('confirmed idle stop left delete disabled');
+   btn('Удалить').click();await wait(()=>f.chats.size===0&&qAll('#nativeMulti041ChatList .multi-chat-row').length===0);
+   const calls=f.calls.slice(callBase);
+   if(f.advances.length!==base+1||calls.filter(x=>x.action==='multi-advance').length!==1||calls.filter(x=>x.action==='multi-reconcile'&&x.confirmed===true&&x.decision==='skip_unknown').length!==1||calls.filter(x=>x.action==='multi-delete'&&x.confirmed===true).length!==1)throw Error('recovery repeated a request or lost confirmation');
+   recovery.push({fault:fault||'none',unknownBlocked,advances:f.advances.length-base,deleted:true});
+  }
+  console.log('NATIVE_FIXTURE_STAGE idle stop deletion recovery');
   window.__textCatalogFixture.disable('grok-4-7');q('#nativeMulti041Reload').click();await wait(()=>q('#nativeMulti041Models input[value="grok-4-7"]')?.disabled&& !q('#nativeMulti041Reload').disabled);
   const unavailableDisabled=q('#nativeMulti041Models input[value="grok-4-7"]').disabled;
   const legacyRows=(window.__textCatalogFixture.rows.multi_ai_chats||[]).length+(window.__textCatalogFixture.rows.multi_ai_messages||[]).length;
   window.__textCatalogFixture.changeOwner();await wait(()=>qAll('#nativeMulti041Models input').length===0&&q('#nativeMulti041Prompt').disabled);
-  return {legacyHidden,families,firstAdvances,firstMessages,firstChatCount,listAfterRound,rejectedDeleteRetained,confirmedDeleteCleared,noAutomaticRepeat,checkNoPaid,unavailableDisabled,legacyRows,accountCleared:qAll('#nativeMulti041ChatList .multi-chat-row').length===0&&qAll('#nativeMulti041Messages article').length===0};
+  return {recovery,legacyHidden,families,firstAdvances,firstMessages,firstChatCount,listAfterRound,rejectedDeleteRetained,confirmedDeleteCleared,noAutomaticRepeat,checkNoPaid,unavailableDisabled,legacyRows,accountCleared:qAll('#nativeMulti041ChatList .multi-chat-row').length===0&&qAll('#nativeMulti041Messages article').length===0};
  }).toString()+')('+JSON.stringify(ids)+')';
  const v=await evaluate(expression);assert.equal(v.legacyHidden,true);assert.deepEqual(v.families,['GPT','DeepSeek','Gemini','Grok']);assert.deepEqual(v.firstAdvances,[...ids].reverse().map((modelId,index)=>({modelId,index})));assert.equal(v.firstMessages,16);assert.equal(v.firstChatCount,1);assert.equal(v.listAfterRound,1);
  assert.ok(v.rejectedDeleteRetained&&v.confirmedDeleteCleared&&v.noAutomaticRepeat&&v.checkNoPaid&&v.unavailableDisabled&&v.accountCleared);assert.equal(v.legacyRows,0);
+ assert.deepEqual(v.recovery,[{fault:'none',unknownBlocked:true,advances:1,deleted:true},{fault:'fail',unknownBlocked:true,advances:1,deleted:true},{fault:'unresolved',unknownBlocked:true,advances:1,deleted:true}]);
+ console.log('WEB_REAL_BROWSER_NATIVE_MULTI_IDLE_STOP_DELETE_RECOVERY_PASS',JSON.stringify(v.recovery));
  console.log('WEB_REAL_BROWSER_NATIVE_MULTI_041_DEFAULT_OFF_15_MODELS_SERVER_CONFIRMATION_PASS',JSON.stringify({models:v.firstAdvances.length,history:v.firstMessages,deleteReceipt:v.rejectedDeleteRetained&&v.confirmedDeleteCleared,noAutomaticRepeat:v.noAutomaticRepeat,accountCleared:v.accountCleared,legacyRows:v.legacyRows}));
 }finally{ws?.close();}
