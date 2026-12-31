@@ -1,6 +1,7 @@
 import {createNativeMultiClient} from './shared-native-multi-client.mjs';
 import {createNativeMulti041Transport} from './native-multi-041-web-transport.mjs';
 import {familyTitles} from './web-text-model-routing.mjs';
+const TERMINAL=new Set(['completed','stopped']);
 const ACTIVE=new Set(['ready','claimed','settlement_unknown','receipt_unconfirmed']);
 const statuses={ready:'Ожидает продолжения',claimed:'Ответ выполняется',completed:'Раунд завершён',stopped:'Раунд остановлен',settlement_unknown:'Исход запроса не подтверждён',receipt_unconfirmed:'Создание не подтверждено'};
 export function mountNativeMulti041Pilot(page,client,{enabled=false,getOwner,document:doc=globalThis.document,confirm=globalThis.confirm,onError=()=>{}}={}){
@@ -14,7 +15,7 @@ export function mountNativeMulti041Pilot(page,client,{enabled=false,getOwner,doc
  const order=node('ol');order.id='nativeMulti041Order';const messages=node('div');messages.id='nativeMulti041Messages';
  const controls=node('div');controls.id='nativeMulti041Controls';
  const prompt=node('textarea');prompt.id='nativeMulti041Prompt';prompt.maxLength=12000;prompt.placeholder='Общий запрос для участников';
- let epoch=0,ready=false,busy=false,running=false,controlBusy=false,stopLocal=false,rows=[],selection=[],history=[],current=null,round=null,models=[];
+ let epoch=0,ready=false,busy=false,running=false,controlBusy=false,stopLocal=false,rows=[],listConfirmed=false,selection=[],history=[],current=null,round=null,models=[];
  let transport,api;
  const button=(label,fn,key)=>{const b=node('button',label);b.type='button';b.className='outline-btn';if(key)b.id=key;b.addEventListener('click',fn);return b;};
  const reload=button('Обновить список и модели',load,'nativeMulti041Reload'),fresh=button('Новый диалог',newChat,'nativeMulti041New'),send=button('Начать обсуждение',start,'nativeMulti041Send');
@@ -22,7 +23,7 @@ export function mountNativeMulti041Pilot(page,client,{enabled=false,getOwner,doc
  const blocked=()=>round&&ACTIVE.has(round.status);
  const currentEpoch=e=>e===epoch;
  function invalidate(){
-  epoch++;ready=false;busy=false;running=false;controlBusy=false;stopLocal=true;rows=[];selection=[];models=[];history=[];current=null;round=null;prompt.value='';
+  epoch++;ready=false;busy=false;running=false;controlBusy=false;stopLocal=true;rows=[];listConfirmed=false;selection=[];models=[];history=[];current=null;round=null;prompt.value='';
   status.textContent='Доступ не подтверждён. Обнови каталог после входа.';render();
  }
  transport=createNativeMulti041Transport(client,{enabled:true,getOwner,onInvalidate:invalidate});
@@ -53,11 +54,21 @@ export function mountNativeMulti041Pilot(page,client,{enabled=false,getOwner,doc
    }order.append(row);
   });
  }
+ function deleteConfirmed(row){
+  if(!listConfirmed||!rows.includes(row))return false;
+  const sameChat=rows.filter(x=>x.chat_id===row.chat_id);
+  if(!sameChat.every(x=>TERMINAL.has(x.round_status)||x.round_id==null&&x.round_status==null))return false;
+  if(current?.chat===row.chat_id&&round){
+   if(!TERMINAL.has(round.status))return false;
+   if(!sameChat.some(x=>x.branch_id===current.branch&&x.round_id===round.id&&x.round_status===round.status))return false;
+  }
+  return true;
+ }
  function renderList(){
   list.replaceChildren();for(const row of rows){
    const item=node('div');item.className='multi-chat-row';
    const open=button(row.title||'Новый диалог',()=>openChat(row));open.disabled=busy||running||controlBusy||!!blocked();
-   const remove=button('Удалить',()=>deleteChat(row));remove.disabled=busy||running||controlBusy||['ready','claimed','settlement_unknown'].includes(row.round_status);
+   const remove=button('Удалить',()=>deleteChat(row));remove.disabled=!ready||busy||running||controlBusy||!deleteConfirmed(row);
    const rename=button('Название',()=>renameChat(row));rename.disabled=busy||running||controlBusy||!!blocked();
    item.append(open,rename,remove);list.append(item);
   }
@@ -87,7 +98,7 @@ export function mountNativeMulti041Pilot(page,client,{enabled=false,getOwner,doc
  }
  function render(){update();renderChoices();renderList();renderMessages();renderControls();}
  function scope(r,c=current){return !!r&&!!c&&r.chatId===c.chat&&r.branchId===c.branch;}
- async function refreshList(e){const next=await api.listAll();if(!currentEpoch(e))return false;rows=next;return true;}
+ async function refreshList(e){if(!currentEpoch(e))return false;listConfirmed=false;const next=await api.listAll();if(!currentEpoch(e))return false;rows=next;listConfirmed=true;return true;}
  async function refreshHistory(e){
   if(!current||!transport.hasBranch(current.chat,current.branch))return;
   const c=current,next=await api.restoreAll(c.chat,c.branch);if(currentEpoch(e)&&current===c)history=next;
@@ -111,7 +122,7 @@ export function mountNativeMulti041Pilot(page,client,{enabled=false,getOwner,doc
   }catch{if(currentEpoch(e))error('История не подтверждена сервером.');}finally{if(currentEpoch(e)){busy=false;render();}}
  }
  async function deleteChat(row){
-  if(!ready||busy||running||controlBusy||!rows.includes(row)||['ready','claimed','settlement_unknown'].includes(row.round_status))return;
+  if(!ready||busy||running||controlBusy||!deleteConfirmed(row))return;
   if(!confirm('Удалить этот диалог и все его ветки с сервера?'))return;
   const e=epoch;busy=true;render();
   try{
@@ -166,8 +177,21 @@ export function mountNativeMulti041Pilot(page,client,{enabled=false,getOwner,doc
  }
  async function stopRound(){
   if(!round||controlBusy||!['ready','claimed'].includes(round.status))return;
-  const e=epoch,c=current,snapshot=round;stopLocal=true;transport.endAdvance();controlBusy=true;renderControls();
-  try{const r=await api.control(snapshot,'stop');if(currentEpoch(e)&&current===c&&scope(r,c)){round=r;status.textContent='Сервер подтвердил команду остановки.';}}
+  const e=epoch,c=current,snapshot=round,idle=!running;stopLocal=true;transport.endAdvance();controlBusy=true;
+  if(idle){listConfirmed=false;render();}else renderControls();
+  try{
+   const r=await api.control(snapshot,'stop');
+   if(!currentEpoch(e)||current!==c)return;
+   if(!scope(r,c))throw Error('scope');
+   round=r;
+   if(idle){
+    try{
+     if(!await refreshList(e)||!currentEpoch(e)||current!==c)return;
+     const row=rows.find(x=>x.chat_id===c.chat&&x.branch_id===c.branch);
+     status.textContent=row&&deleteConfirmed(row)?'Сервер подтвердил остановку и список диалогов.':'Сервер подтвердил команду остановки, но список ещё не подтверждает завершение. Обнови список и модели.';
+    }catch{if(currentEpoch(e)&&current===c)error('Сервер подтвердил команду остановки, но список не подтверждён. Обнови список и модели.');}
+   }else status.textContent='Сервер подтвердил команду остановки.';
+  }
   catch{if(currentEpoch(e))error('Остановка не подтверждена. Следующий ответ автоматически не запускается.');}
   finally{if(currentEpoch(e)){controlBusy=false;if(!running)render();else renderControls();}}
  }
