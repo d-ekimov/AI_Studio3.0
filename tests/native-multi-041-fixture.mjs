@@ -1,10 +1,10 @@
 // Disposable in-memory server fixture; no real user, storage, provider or payment.
 export function createNativeMulti041Fixture(catalog,{newId=()=>crypto.randomUUID()}={}){
  const chats=new Map(),rounds=new Map(),calls=[],advances=[];
- let enabled=true,failDelete=false,lostAdvance=false,lostCreate=false,wrongReply=false;
+ let enabled=true,failDelete=false,lostAdvance=false,lostCreate=false,wrongReply=false,unknownAdvance=false,stopListFault=null,listFault=null;
  const clone=x=>structuredClone(x);
  const need=(x,msg='fixture invalid')=>{if(!x)throw Error(msg);};
- function publicRound(r){return clone({id:r.id,chatId:r.chatId,branchId:r.branchId,participants:r.participants,prompt:r.prompt,status:r.status,replies:r.replies,steps:r.steps,currentIndex:r.currentIndex,stopRequested:false,canResume:r.status==='stopped',canRetry:false,canSkip:false,canReconcile:false});}
+ function publicRound(r){return clone({id:r.id,chatId:r.chatId,branchId:r.branchId,participants:r.participants,prompt:r.prompt,status:r.status,replies:r.replies,steps:r.steps,currentIndex:r.currentIndex,stopRequested:false,canResume:r.status==='stopped',canRetry:false,canSkip:false,canReconcile:r.status==='settlement_unknown'});}
  function message(chat,round,role,content,participant_id=null,speaker='Ты'){
   chat.messages.push({id:newId(),sequence_no:chat.messages.length,role,participant_id,content,round_id:round.id,speaker,avatar:'model',created_at:'2026-12-30T00:00:00Z'});
  }
@@ -13,7 +13,9 @@ export function createNativeMulti041Fixture(catalog,{newId=()=>crypto.randomUUID
   switch(body.action){
    case 'multi-capabilities':return {enabled,mode:enabled?'owner_direct':'disabled',historyModes:[100,200,500],maxParticipants:15,controlsVersion:enabled?1:0};
    case 'catalog':return clone(catalog);
-   case 'multi-list':return {chats:[...chats.values()].map(c=>{const r=rounds.get(c.latest);return {chat_id:c.id,branch_id:c.branch,title:c.title,participants:r.participants,round_id:r.id,round_status:r.status,pinned:false,updated_at:'2026-12-30T00:00:00Z'};}),nextCursor:null};
+   case 'multi-list':{
+    const fault=listFault;listFault=null;if(fault==='fail')throw Error('fixture list unavailable');
+    return {chats:[...chats.values()].map(c=>{const r=rounds.get(c.latest);return {chat_id:c.id,branch_id:c.branch,title:c.title,participants:r.participants,round_id:r.id,round_status:fault==='unresolved'&&r.status==='stopped'?'ready':r.status,pinned:false,updated_at:'2026-12-30T00:00:00Z'};}),nextCursor:null};}
    case 'multi-restore':{
     const c=chats.get(body.chatId);need(c&&c.branch===body.branchId);
     const rows=c.messages.filter(x=>body.before==null||x.sequence_no<body.before).slice().reverse();return {messages:clone(rows.slice(0,20)),nextBefore:rows.length>20?rows[19].sequence_no:null};
@@ -33,11 +35,12 @@ export function createNativeMulti041Fixture(catalog,{newId=()=>crypto.randomUUID
    case 'multi-advance':{
     const r=rounds.get(body.roundId);need(r&&r.status==='ready'&&body.expectedIndex===r.currentIndex);
     const index=r.currentIndex,p=r.participants[index],text='Синтетический ответ '+p.modelId;
-    advances.push({roundId:r.id,index,modelId:p.modelId});r.replies.push({index,modelId:p.modelId,text});r.steps[index].status='completed';r.currentIndex++;
+    advances.push({roundId:r.id,index,modelId:p.modelId});if(unknownAdvance){unknownAdvance=false;r.status='settlement_unknown';r.steps[index].status='settlement_unknown';return publicRound(r);}r.replies.push({index,modelId:p.modelId,text});r.steps[index].status='completed';r.currentIndex++;
     message(chats.get(r.chatId),r,'assistant',text,p.modelId,p.name);if(r.currentIndex===r.participants.length)r.status='completed';
     if(lostAdvance){lostAdvance=false;throw Error('fixture advance ack lost');}const out=publicRound(r);if(wrongReply){wrongReply=false;out.replies.at(-1).modelId='not-the-model';}return out;
    }
-   case 'multi-stop':{const r=rounds.get(body.roundId);need(r);if(r.status==='ready'||r.status==='claimed')r.status='stopped';return publicRound(r);}
+   case 'multi-reconcile':{const r=rounds.get(body.roundId);need(r&&r.status==='settlement_unknown'&&body.confirmed===true&&body.decision==='skip_unknown'&&body.expectedIndex===r.currentIndex);r.steps[r.currentIndex].status='skipped';r.currentIndex++;r.status=r.currentIndex===r.participants.length?'completed':'ready';return publicRound(r);}
+   case 'multi-stop':{const r=rounds.get(body.roundId);need(r);if(r.status==='ready'||r.status==='claimed')r.status='stopped';listFault=stopListFault;stopListFault=null;return publicRound(r);}
    case 'multi-resume':{const r=rounds.get(body.roundId);need(r&&r.status==='stopped');r.status='ready';return publicRound(r);}
    case 'multi-rename':{const c=chats.get(body.chatId);need(c);c.title=body.title;return {ok:true};}
    case 'multi-delete':{
@@ -49,5 +52,5 @@ export function createNativeMulti041Fixture(catalog,{newId=()=>crypto.randomUUID
    default:throw Error('fixture unsupported action '+body.action);
   }
  }
- return {post,calls,advances,chats,rounds,setEnabled:v=>enabled=v,setFailDelete:v=>failDelete=v,loseAdvance:()=>lostAdvance=true,loseCreate:()=>lostCreate=true,wrongReply:()=>wrongReply=true};
+ return {post,calls,advances,chats,rounds,setEnabled:v=>enabled=v,setFailDelete:v=>failDelete=v,loseAdvance:()=>lostAdvance=true,loseCreate:()=>lostCreate=true,wrongReply:()=>wrongReply=true,unknownAdvance:()=>unknownAdvance=true,stopListFault:v=>stopListFault=v};
 }
