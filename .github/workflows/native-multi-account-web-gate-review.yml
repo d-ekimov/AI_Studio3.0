@@ -1,7 +1,7 @@
 name: Account-scoped Native Multi 041 web owner pilot default-off
 on:
   push:
-    branches: ['work/225-native-multi-account-web-gate-review-20261230']
+    branches: ['work/230-native-multi-idle-stop-delete-review-20261231']
 permissions:
   contents: read
 jobs:
@@ -31,4 +31,4 @@ jobs:
           google-chrome --headless=new --no-sandbox --disable-dev-shm-usage --disable-background-networking --disable-default-apps --remote-debugging-port=9223 --user-data-dir=/tmp/ravdic-native-multi-chrome about:blank > /tmp/native-multi-browser-chrome.log 2>&1 &
           browser=$!
           trap 'kill "$server" "$browser" 2>/dev/null || true' EXIT
-          timeout 150s node tests/web-native-multi-041-browser.mjs || { echo "Native browser fixture failed"; tail -40 /tmp/model-browser-server.log; tail -30 /tmp/model-browser-chrome.log; exit 1; }
+          timeout 150s node tests/web-native-multi-041-browser.mjs || { echo "Native browser fixture failed"; tail -40 /tmp/native-multi-browser-server.log; tail -30 /tmp/native-multi-browser-chrome.log; exit 1; }
