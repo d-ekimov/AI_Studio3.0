@@ -64,4 +64,7 @@ jobs:
           google-chrome --headless=new --no-sandbox --disable-dev-shm-usage --disable-background-networking --disable-default-apps --remote-debugging-port=9223 --user-data-dir=/tmp/ai-studio-regression-chrome about:blank > /tmp/ai-studio-regression-chrome.log 2>&1 &
           browser=$!
           trap 'kill "$server" "$browser" 2>/dev/null || true' EXIT
+          # Chrome startup can exceed the old workspace fixture's 10-second CDP poll on a slow runner.
+          # Wait for the local server and a debuggable browser page before invoking existing assertions.
+          node --input-type=module -e 'const end=Date.now()+60000; while(Date.now()<end){try{const [server,target]=await Promise.all([fetch("http://127.0.0.1:4173/__mock__/index.html"),fetch("http://127.0.0.1:9223/json/list").then(x=>x.json())]);if(server.ok&&target.some(x=>x.type==="page"&&x.webSocketDebuggerUrl)){console.log("LOCAL_FIXTURE_AND_CDP_READY");process.exit(0)}}catch{}await new Promise(r=>setTimeout(r,250))}throw Error("Local fixture/CDP startup timeout")' || { tail -30 /tmp/ai-studio-regression-server.log; tail -30 /tmp/ai-studio-regression-chrome.log; exit 1; }
           timeout 180s node "${{ matrix.test }}" || { tail -30 /tmp/ai-studio-regression-server.log; tail -30 /tmp/ai-studio-regression-chrome.log; exit 1; }
