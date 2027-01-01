@@ -1,0 +1,67 @@
+name: Combined 233 isolated regression only
+on:
+  push:
+    branches: ['work/234-combined-regression-only-20270101']
+permissions:
+  contents: read
+jobs:
+  verify-source-and-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          git diff --exit-code a00b219e7c68250e106b2b3d3cbdc0da6dba50c5 HEAD -- . ':!.github/workflows/combined-workspace-native-isolated-regression.yml'
+          grep -Fx '  const WORKSPACE_ONLY_WEB_ENABLED=false;' app.js
+          grep -Fx '  const WORKSPACE_ONLY_WEB_OWNERS=Object.freeze([]);' app.js
+          grep -Fx '  const NATIVE_MULTI_041_WEB_ENABLED=false;' app.js
+          grep -Fx '  const NATIVE_MULTI_041_WEB_OWNERS=Object.freeze([]);' app.js
+          npm ci
+          npm test
+          node --test shared-workspace-client.test.mjs tests/workspace-only-web-transport.test.mjs tests/web-native-multi-041.test.mjs
+  isolated-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - fixture: combined
+            server: tests/combined-workspace-native-dev-server.mjs
+            test: tests/combined-workspace-native-browser.mjs
+          - fixture: native-idle-stop-delete
+            server: tests/dev-server.mjs
+            test: tests/web-native-multi-041-browser.mjs
+          - fixture: workspace-only
+            server: tests/workspace-only-dev-server.mjs
+            test: tests/workspace-only-browser.mjs
+    name: browser-${{ matrix.fixture }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          git diff --exit-code a00b219e7c68250e106b2b3d3cbdc0da6dba50c5 HEAD -- . ':!.github/workflows/combined-workspace-native-isolated-regression.yml'
+          grep -Fx '  const WORKSPACE_ONLY_WEB_ENABLED=false;' app.js
+          grep -Fx '  const WORKSPACE_ONLY_WEB_OWNERS=Object.freeze([]);' app.js
+          grep -Fx '  const NATIVE_MULTI_041_WEB_ENABLED=false;' app.js
+          grep -Fx '  const NATIVE_MULTI_041_WEB_OWNERS=Object.freeze([]);' app.js
+          npm ci
+      - run: |
+          set -euo pipefail
+          node "${{ matrix.server }}" > /tmp/ai-studio-regression-server.log 2>&1 &
+          server=$!
+          google-chrome --headless=new --no-sandbox --disable-dev-shm-usage --disable-background-networking --disable-default-apps --remote-debugging-port=9223 --user-data-dir=/tmp/ai-studio-regression-chrome about:blank > /tmp/ai-studio-regression-chrome.log 2>&1 &
+          browser=$!
+          trap 'kill "$server" "$browser" 2>/dev/null || true' EXIT
+          timeout 180s node "${{ matrix.test }}" || { tail -30 /tmp/ai-studio-regression-server.log; tail -30 /tmp/ai-studio-regression-chrome.log; exit 1; }
